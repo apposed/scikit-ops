@@ -280,27 +280,18 @@ class Runner:
         """Whether the built environment matches its definition.
 
         One of ``"ready"``, ``"stale"`` or ``"missing"``. Answered from
-        the two files, without building anything, so it costs nothing to ask.
+        files, without building anything, so it costs nothing to ask.
 
         Appose records the full text of the pixi.toml it built from, in
-        ``appose.json`` beside the environment. Comparing that against the
-        definition in ``envs/<env_id>/pixi.toml`` says whether the environment
-        anyone is about to run in is the one currently described.
+        ``appose.json`` beside the environment. That record and the folder's
+        own pixi.toml must both match ``envs/<env_id>/pixi.toml``.
 
         Worth having because the failure it catches is silent. An environment
         built before a fix stays built, keeps running, and reports nothing --
         which is how a stack can be missing CUDA for months while every run
         appears to succeed.
         """
-        config = self.env_config(env_id)
-        record = self.env_dir(env_id) / "appose.json"
-        if not record.exists():
-            return "missing"
-        try:
-            built = json.loads(record.read_text()).get("content", "")
-        except (OSError, ValueError):
-            return "stale"
-        return "ready" if built.strip() == config.read_text().strip() else "stale"
+        return self._own_env(env_id).status
 
     def ensure_environment(
         self,
@@ -433,6 +424,9 @@ class Runner:
             from ._pixi import ensure_recent_pixi
 
             ensure_recent_pixi(self._say)
+            # No record until this build finishes: else appose may trust an
+            # old one, and a build that stops partway leaves it in place.
+            (env.folder / "appose.json").unlink(missing_ok=True)
 
         builder = appose.pixi(env.config).name(env.name)
         for progress_subscriber in self._build_progress:
@@ -993,16 +987,21 @@ def _logged_build(env: Env, builder: Any) -> Any:
 def _is_built(env: Env) -> bool:
     """Whether *env* is built from its current file, so appose installs nothing.
 
-    The comparison ``Runner.environment_status`` makes, for any ``Env``.
+    Both appose's record and the folder's own pixi.toml must match: a build
+    from another recipe that stopped partway changes the folder, not the record.
     """
-    import json
 
-    record = env.folder / "appose.json"
+    def text(s: str) -> str:
+        return s.replace("\r\n", "\n").strip()
+
     try:
-        built = json.loads(record.read_text()).get("content", "")
-        return built.strip() == env.config.read_text().strip()
+        wanted = text(env.config.read_text(encoding="utf-8"))
+        record = (env.folder / "appose.json").read_text(encoding="utf-8")
+        built = text(json.loads(record).get("content", ""))
+        there = text((env.folder / "pixi.toml").read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return False
+    return built == wanted and there == wanted
 
 
 def _package_name(module: str, root: Path) -> str:

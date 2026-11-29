@@ -434,6 +434,46 @@ def test_a_failed_build_says_what_pixi_said(scratch_envs, monkeypatch):
     assert "# FAILED" in env.log.read_text(encoding="utf-8")
 
 
+def _built_as(env, record: str, folder: str) -> None:
+    """Fake a built environment: appose's record and the folder's pixi.toml."""
+    import json
+
+    env.folder.mkdir(parents=True, exist_ok=True)
+    state = json.dumps({"content": record})
+    (env.folder / "appose.json").write_text(state, encoding="utf-8")
+    (env.folder / "pixi.toml").write_bytes(folder.encode("utf-8"))
+
+
+def test_a_folder_rebuilt_from_another_recipe_is_stale(scratch_envs):
+    # 2026-11-27: an older AI Lab rebuilt pytorch from its recipe and stopped
+    # before writing appose.json, so the record still named the newer one.
+    env = oprunner.Runner()._own_env("minimal")
+    spec = env.config.read_text(encoding="utf-8")
+
+    _built_as(env, record=spec, folder="# an older recipe\n")
+    assert env.status == "stale"
+
+    windows = spec.replace("\n", "\r\n")  # as appose writes it on Windows
+    _built_as(env, record=spec, folder=windows)
+    assert env.status == "ready"
+
+
+def test_a_build_that_stops_leaves_no_record(scratch_envs, monkeypatch):
+    import appose
+    from oprunner.runner import BuildFailed
+
+    stops = _ScriptedBuilder("", "Error: stopped\n", True)
+    monkeypatch.setattr(appose, "pixi", lambda _config: stops)
+    r = oprunner.Runner()
+    env = r._own_env("minimal")
+    _built_as(env, record="# an older recipe\n", folder="# an older recipe\n")
+
+    with pytest.raises(BuildFailed):
+        r.build(env)
+    assert not (env.folder / "appose.json").exists()
+    assert env.status == "missing"
+
+
 def test_collection_envs_lists_skops_recipes_as_its_ops_name_them():
     r = oprunner.Runner()
     envs = {e.id: e for e in r.collection_envs("skop")}
