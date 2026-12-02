@@ -56,6 +56,10 @@ micro_sam = ">=2"
 # first `from ultralytics import ...`, not at some later feature.
 torchvision = "*"
 
+# The semantic UNet ops, segment.monai_unet and train.monai_unet. Plain torch
+# plus numpy, so it solves beside the rest.
+monai = "*"
+
 # PyTorch varies by platform: CUDA builds where there are GPUs to use,
 # and the plain package on Apple Silicon, where MPS comes built in.
 

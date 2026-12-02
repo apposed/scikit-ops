@@ -17,7 +17,13 @@ import zipfile
 
 import pytest
 
-from skop.models import BUILTIN_MODELS, CellposeFlavor, cellpose_flavor
+from skop.models import (
+    BUILTIN_MODELS,
+    MONAI_UNET,
+    CellposeFlavor,
+    cellpose_flavor,
+    monai_unet_config,
+)
 
 # Real key names, trimmed. CPSAM's backbone is a ViT and lives under
 # `encoder.`; CPnet is a U-Net of `downsample`/`upsample` blocks.
@@ -125,3 +131,62 @@ def test_a_name_beats_a_file_of_that_name(tmp_path, monkeypatch):
 
     assert cellpose_flavor("cyto3") is CellposeFlavor.cellpose3  # the built-in
     assert cellpose_flavor(path) is CellposeFlavor.cellpose4  # the file
+
+
+# MONAI UNet models: a state dict whose .json says what it is, or an older
+# whole pickled network, recognised by the class path in its pickle.
+
+
+def legacy_unet(tmp_path, filename="old.pth"):
+    """A torch-shaped zip whose pickle names a MONAI network class."""
+    path = tmp_path / filename
+    with zipfile.ZipFile(path, "w") as archive:
+        archive.writestr(
+            "old/data.pkl", b"\x80\x02cmonai.networks.nets.unet\nUNet\nq\x00."
+        )
+    return path
+
+
+def test_monai_state_dict_is_read_from_its_json(tmp_path):
+    path = checkpoint(tmp_path, "vessels.pth", ["model.0.conv.unit0.conv.weight"])
+    (tmp_path / "vessels.json").write_text(
+        '{"format": "monai_unet", "spatial_dims": 2, "in_channels": 1}'
+    )
+    config = monai_unet_config(path)
+    assert config["format"] == MONAI_UNET
+    assert config["spatial_dims"] == 2
+    assert "legacy" not in config
+
+
+def test_monai_legacy_pickle_defaults_to_yx(tmp_path):
+    config = monai_unet_config(legacy_unet(tmp_path))
+    assert config["legacy"] is True
+    assert config["axes"] == "YX"
+
+
+def test_monai_legacy_keeps_ai_lab_json(tmp_path):
+    # napari-ai-lab wrote axes and downsize beside its pickled models.
+    path = legacy_unet(tmp_path)
+    (tmp_path / "old.json").write_text('{"axes": "YXC", "downsize_factor": 2}')
+    config = monai_unet_config(path)
+    assert config["legacy"] is True
+    assert config["axes"] == "YXC"
+    assert config["downsize_factor"] == 2
+
+
+def test_a_cellpose_model_is_not_monai(tmp_path):
+    path = checkpoint(tmp_path, "mine", CPSAM_KEYS)
+    with pytest.raises(ValueError, match="not a MONAI UNet"):
+        monai_unet_config(path)
+
+
+def test_a_monai_model_is_not_cellpose(tmp_path):
+    with pytest.raises(ValueError, match="not a recognized"):
+        cellpose_flavor(legacy_unet(tmp_path))
+
+
+def test_monai_history_csv_is_not_a_model(tmp_path):
+    path = tmp_path / "vessels_history.csv"
+    path.write_text("epoch,loss\n1,0.5\n")
+    with pytest.raises(ValueError, match="not a MONAI UNet"):
+        monai_unet_config(path)

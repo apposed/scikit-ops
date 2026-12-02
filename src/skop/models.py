@@ -22,11 +22,24 @@ worker and a front end can all import it.
 
 from __future__ import annotations
 
+import json
 import zipfile
 from enum import Enum
 from pathlib import Path
 
-__all__ = ["BUILTIN_MODELS", "CellposeFlavor", "cellpose_flavor"]
+__all__ = [
+    "BUILTIN_MODELS",
+    "MONAI_UNET",
+    "CellposeFlavor",
+    "cellpose_flavor",
+    "monai_unet_config",
+]
+
+#: The ``format`` a MONAI UNet model's .json declares.
+MONAI_UNET = "monai_unet"
+
+#: In the pickle of a whole MONAI network, the way older tools saved one.
+_MONAI_PICKLE = b"monai.networks.nets"
 
 
 class CellposeFlavor(Enum):
@@ -128,6 +141,42 @@ def cellpose_flavor(model: str | Path) -> CellposeFlavor:
         if signature in header:
             return flavor
     raise ValueError(f"{path} is not a recognized Cellpose model")
+
+
+def monai_unet_config(model: str | Path) -> dict:
+    """What a MONAI UNet model file is, without loading it.
+
+    Args:
+        model: Path of the ``.pth``. Its architecture is in the ``.json``
+            beside it, with ``"format": "monai_unet"``.
+
+    Returns:
+        That .json as a dict. For an older whole pickled network,
+        ``{"format": "monai_unet", "legacy": True, "axes": "YX"}`` merged
+        with whatever .json it has (napari-ai-lab wrote axes and downsize).
+
+    Raises:
+        ValueError: If the file is not a MONAI UNet model.
+    """
+    path = Path(model)
+    if not path.is_file():
+        raise ValueError(f"{model} is not a file")
+
+    config = {}
+    sidecar = path.with_suffix(".json")
+    if sidecar.is_file():
+        try:
+            config = json.loads(sidecar.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            config = {}
+    if not isinstance(config, dict):
+        config = {}
+    if config.get("format") == MONAI_UNET:
+        return config
+
+    if zipfile.is_zipfile(path) and _MONAI_PICKLE in _header(path):
+        return {"axes": "YX", **config, "format": MONAI_UNET, "legacy": True}
+    raise ValueError(f"{path} is not a MONAI UNet model")
 
 
 def _header(path: Path) -> bytes:
