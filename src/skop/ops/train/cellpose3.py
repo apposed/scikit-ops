@@ -26,6 +26,22 @@ from skop.ops.segment.cellpose3 import (
 
 from ._util import read_pairs, relay_epochs, write_history
 
+#: Labels smaller than this are set to 0 before training.
+MIN_OBJECT_PIXELS = 5
+
+
+def _drop_tiny(y):
+    """*y* with labels under MIN_OBJECT_PIXELS pixels set to 0. Cellpose 3
+    crashes (AxisError in _extend_centers_gpu) when a patch's only label is 1 px."""
+    import numpy as np
+
+    ids, counts = np.unique(y, return_counts=True)
+    tiny = ids[(counts < MIN_OBJECT_PIXELS) & (ids != 0)]
+    if tiny.size:
+        y = y.copy()
+        y[np.isin(y, tiny)] = 0
+    return y
+
 
 @op(env="cellpose3")
 def train_cellpose3(
@@ -143,8 +159,8 @@ def train_cellpose3(
     # int32 arrives from label arithmetic upstream; normalization chokes on it.
     X_train = [np.asarray(x).astype(np.float32) for x in X_train]
     X_val = [np.asarray(x).astype(np.float32) for x in X_val]
-    Y_train = [np.asarray(y).astype(np.uint16) for y in Y_train]
-    Y_val = [np.asarray(y).astype(np.uint16) for y in Y_val]
+    Y_train = [_drop_tiny(np.asarray(y).astype(np.uint16)) for y in Y_train]
+    Y_val = [_drop_tiny(np.asarray(y).astype(np.uint16)) for y in Y_val]
 
     # CellposeModel, not Cellpose: the SizeModel it bundles trains separately.
     if initial_model:
