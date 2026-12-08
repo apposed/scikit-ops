@@ -1,6 +1,8 @@
 # Writing ops
 
-An op is a plain Python function with an `@op` decorator.
+An op is a plain Python function with an `@op` decorator, with optional
+arguments that describe the environment and tiling. The op's parameters are
+annotated to show their role, type, the axes to process, and other information.
 
 ## The decorator
 
