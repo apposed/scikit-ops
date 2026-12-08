@@ -743,6 +743,70 @@ def test_microsam_segments_what_it_is_prompted_with(runner):
     check_masks(runner.run(microsam_masks, image=image, boxes=prompts), image, prompts)
 
 
+@pytest.mark.env("pytorch")
+def test_microsam2_segments_what_it_is_prompted_with(runner):
+    from skop.ops.mask import microsam2_masks
+
+    image = coins_like()
+    prompts = coin_prompts()
+    check_masks(runner.run(microsam2_masks, image=image, boxes=prompts), image, prompts)
+
+
+def check_labels(result, image, expected: int) -> None:
+    """Assertions a whole-image micro_sam op has to satisfy on coins_like()."""
+    assert result.shape == image.shape
+    assert np.issubdtype(result.dtype, np.integer)
+    found = len(np.unique(result[result > 0]))
+    assert found == expected, f"found {found} objects, wanted {expected}"
+    # Each object is a disc, give or take SAM's ragged edge: not a patch of
+    # background, which is what a sign error or a threshold of 0 finds.
+    for label in np.unique(result[result > 0]):
+        on_disc = (image[result == label] > 20).mean()
+        assert on_disc > 0.8, f"object {label} is {on_disc:.0%} on a disc"
+
+
+@pytest.mark.env("pytorch")
+def test_microsam_segments_round_cells(runner):
+    from skop.ops.segment import microsam
+
+    image = coins_like()
+    check_labels(runner.run(microsam, image=image), image, 5)
+
+
+@pytest.mark.env("pytorch")
+def test_microsam2_segments_round_cells(runner):
+    # Every tuning knob None, as the panel now passes them -- micro_sam's
+    # own defaults. The panel once sent sigma=0 here, which micro_sam refuses.
+    from skop.ops.segment.microsam2 import microsam2
+
+    image = coins_like()
+    check_labels(runner.run(microsam2, image=image), image, 5)
+
+
+@pytest.mark.env("pytorch")
+def test_microsam_points_segments_the_clicked_object(runner, tmp_path):
+    from skop.ops.prompt.microsam import microsam_embed, microsam_points
+
+    image = coins_like()
+    path = str(tmp_path / "embeddings.zarr")
+    assert runner.run(microsam_embed, image=image, embedding_path=path) >= 1
+
+    # One positive click in the middle of the first disc, (60, 60) r=28.
+    mask = runner.run(
+        microsam_points,
+        image=image,
+        points=np.array([[60.0, 60.0]]),
+        point_labels=np.array([1]),
+        embedding_path=path,
+    )
+    assert mask.shape == image.shape
+    yy, xx = np.mgrid[: image.shape[0], : image.shape[1]]
+    disc = (yy - 60) ** 2 + (xx - 60) ** 2 < 28**2
+    hit = mask > 0
+    iou = (hit & disc).sum() / (hit | disc).sum()
+    assert iou > 0.8, f"IoU with the clicked disc is {iou:.2f}"
+
+
 @pytest.mark.env("segment-everything")
 def test_mobilesam_segments_what_it_is_prompted_with(runner):
     from skop.ops.mask import mobilesam_masks
