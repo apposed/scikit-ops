@@ -1,6 +1,19 @@
 # Running ops
 
-An op runs in its own environment, built the first time it is needed.
+opspec defines a runner protocol,
+[`opspec.runner.Runner`](https://github.com/apposed/scikit-ops/blob/main/opspec/src/opspec/runner.py),
+and [oprunner](https://github.com/apposed/scikit-ops/tree/main/oprunner) is an
+implementation of it.
+
+- **The interface is in opspec.** A runner is anything with a `run(op, args, ...)`
+  method that calls an op and returns its result: the `Runner` protocol in
+  `opspec.runner`. Runners that build environments also follow its `Builder`
+  protocol.
+- **Runners can differ a lot.** One might run every op right here in the
+  caller's process, another might only slice and tile inputs, another might
+  record every call.
+- **oprunner is ours.** It runs each op in its own environment, built the first
+  time it is needed, in a worker process that stays up between calls.
 
 ## The runner
 
@@ -27,10 +40,9 @@ It runs in your current environment, so the op's dependencies have to be
 installed there. No worker, no other process, no thread: set a breakpoint and
 step through it, or test it like any other function.
 
-## Options to `run`
+## Additional inputs
 
-`run` takes the op's own arguments, and these as well. They say how to run
-the op, never what it computes:
+`run` can take extra arguments in addition to the ops arguments.  The additional arguments describe how to run the op. 
 
 ```python
 runner.run(stardist2d_fluo, image=stack, prob_thresh=0.5,  # the op's arguments
@@ -39,14 +51,15 @@ runner.run(stardist2d_fluo, image=stack, prob_thresh=0.5,  # the op's arguments
 
 | Option | What it does |
 |---|---|
-| `axes={"image": list("zyx")}` | what your array's axes are; the op's `Axes` annotation says what it takes, and a 2-D op is looped over z |
-| `memory="2G"` | tiles the input to fit a budget |
+| `axes={"image": list("zyx")}` | the array's axes types; the runner can use these to slice properly |
+| `memory="2G"` | maximum amount of memory the op can use, the op may use tiling to fit it |
 | `tiler=Tiler(memory=0.5, overlap=16)` | tiling choices; `Tiler.off()` never tiles |
 | `out=array` | writes the result there (numpy, zarr, HDF5) |
-| `variant="cuda"` | uses a named pixi sub-environment |
+| `variant="cuda"` | uses a named pixi sub-environment, for when an environment comes in versions. For example a `cuda` version for computers with an NVIDIA GPU, and a plain one for computers without (like Macs) |
 | `on_progress=fn` | calls `fn` with each progress event |
 | `on_start=fn` | calls `fn` with the running task, to cancel it |
 | `args={"image": stack}` | the op's arguments as a dict, instead of as keywords |
+| `plans={"image": p}` | a plan from `opspec.plan.plan()`, when you want to pick which axes get looped (see below) |
 
 `Runner(debug=True)` prints the worker's output and errors.
 
@@ -58,7 +71,7 @@ runner.run(stardist2d_fluo, image=stack, prob_thresh=0.5,  # the op's arguments
 from skop.ops.toy import slow_sum
 
 def show(event):
-    if event.message:                 # the first event only says it started
+    if event.message:                 # the first event only marks the start
         print(event.message, event.current, event.maximum)
 
 total = runner.run(slow_sum, image=image, on_progress=show)
@@ -80,7 +93,7 @@ sum so far.
 
 ### A 2-D op on a stack
 
-The op says what it runs on, in its annotation:
+The op's annotation lists what it runs on:
 
 ```python
 @op(env="stardist-tf")
@@ -89,7 +102,7 @@ def stardist2d_fluo(
     ...
 ```
 
-The caller says what the data is, in the call:
+The call gives the data's axes:
 
 ```python
 from skop.ops.segment.stardist2d import stardist2d_fluo
@@ -99,6 +112,40 @@ labels = runner.run(stardist2d_fluo, image=stack, axes={"image": list("zyx")})
 
 The runner matches the two: `y` and `x` go to the op, and it is called once
 per `z`.
+
+### Choosing how to slice and loop through axes 
+
+`axes` is just the axes of the image in order, not what you want processed. You
+need the names when the order is unusual (like `yzxt`) or there's a channel.
+
+A 2-D op on a `tzyx` array gets called once for every `t` and `z`:
+
+```python
+result = runner.run(smooth2d, image=data, axes={"image": list("tzyx")})  # 5 x 20 = 100 calls
+```
+
+If the op can take extra axes (`Axes("y", "x", variadic=True)`) it gets the
+whole thing in one call. If you'd rather loop, make a plan and say what to do
+with the extra axes. We call these dispositions, and you give them by axis
+index (0 is `t` here):
+
+- `"iterate"` loops over the axis
+- `"pass"` hands it to the op
+- `"select"` takes one slice, at `position`
+
+```python
+from opspec.plan import plan
+
+p = plan(smooth, "image", data, list("tzyx"), dispositions={0: "iterate"})  # loop over t, op gets zyx
+result = runner.run(smooth, image=data, plans={"image": p})
+```
+
+Just the plane napari is showing:
+
+```python
+p = plan(smooth2d, "image", data, list("tzyx"),
+         dispositions={0: "select", 1: "select"}, position={"t": 2, "z": 10})
+```
 
 ### Too big for memory
 
@@ -145,7 +192,7 @@ def building(title, current, maximum):
 runner.subscribe_build_progress(building)
 ```
 
-### GPU memory
+### Releasing GPU memory
 
 ```python
 runner.release("pytorch")                  # give back what the worker cached
@@ -164,10 +211,37 @@ for failure in failures:
     print(failure)                    # a module that would not import
 ```
 
-### No runner of your own
+### Running with oprunner 
 
 ```python
 from oprunner import run
 
 blurred = run(gaussian, image=image, sigma=2.0)  # a shared default runner
+```
+
+### Defining your own
+
+Below we show how to use a toy runner, a real runner would be more complex
+
+A runner needs a `run` and a `close`. It doesn't have to inherit from `Runner`,
+it just needs the methods.
+
+```python
+from opspec.runner import Runner
+
+
+class ToyRunner:
+    """Calls the op right here: no environments, no looping."""
+
+    def run(self, fn, args=None, *, axes=None, plans=None, position=None,
+            on_progress=None, on_start=None, **kwargs):
+        return fn(**(args or {}), **kwargs)  # ignores the extras
+
+    def close(self):
+        pass  # nothing to stop
+
+
+runner = ToyRunner()
+isinstance(runner, Runner)  # True, without inheriting from Runner
+blurred = runner.run(gaussian, image=image, sigma=2.0)
 ```

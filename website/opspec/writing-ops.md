@@ -95,33 +95,92 @@ And one with all the hints:
 
 ## Annotations
 
-An array parameter has two kinds of type. The **array type** is the
+A **role** describes how a parameter will be used: `ImageOf`, `LabelsOf`,
+`MasksOf`, `BoxesOf` or `PointsOf`. Together, a role and an array type work like
+a template: `ImageOf[np.ndarray]` is an image held in a numpy array. The caller
+and the op can both use the role to decide how to handle the parameter; for
+example, a renderer may display labels differently from images.
+
+An array parameter has both a type and a dtype. The **array type** is the
 container the op receives: `np.ndarray` for numpy only, or `Array` for any
 array (numpy, cupy, dask, zarr, xarray). The **dtype** is the kind of number
 inside it: `uint8`, `uint16`, `float32` and so on.
 
-| You write | It means |
+| Annotation | It means |
 |---|---|
 | `ImageOf[np.ndarray]` | an image that uses numpy array |
 | `ImageOf[Array]` | an image of an Array type; the op uses only `shape`, `dtype` and indexing |
 | `ImageOf[MyArrayProtocol]` | an image that uses a hypothetical array protocol |
 | `LabelsOf[np.ndarray]` | a label that uses numpy array |
 | `MasksOf`, `BoxesOf`, `PointsOf` | other roles |
-| `Annotated[np.ndarray, Axes("y", "x")]` | 2-D; stacks are looped |
-| `Axes("y", "x", "c?")` | optional channel axis |
-| `Axes(variadic=True)` | any number of axes |
+
+Annotations can also have **Axes** hints, which the caller can use to slice the
+inputs correctly. For example, an op that works only on x and y for a parameter
+can express this with `Axes("y", "x")`, and the caller can then slice a
+(z, y, x) input properly, passing the op one plane at a time.
+
+| Annotation | It means |
+|---|---|
+| `Annotated[ImageOf[np.ndarray], Axes("y", "x")]` | 2-D; stacks are looped |
+| `Annotated[ImageOf[np.ndarray], Axes("y", "x", "c?")]` | 2-D, plus a channel axis if there is one |
+| `Annotated[ImageOf[np.ndarray], Axes(variadic=True)]` | any number of axes; the op handles them, nothing is looped |
+
+Annotations can also have a **Dtype** hint, which lists the dtypes (the kind of
+number in the array, such as `uint8` or `float32`) the op accepts. The caller
+can use it to convert the input, or to warn, before calling the op.
+
+| Annotation | It means |
+|---|---|
 | `Annotated[ImageOf[np.ndarray], Dtype("uint8", "uint16")]` | only these dtypes |
-| `Annotated[float, {"min": 0, "max": 10}]` | a slider's range |
-| an `Enum` | a dropdown |
-| `Path` | a file picker |
-| `X \| None = None` | optional input |
-| `Out[ImageOf[np.ndarray]]` | caller allocates the output |
-| `Mut[ImageOf[np.ndarray]]` | changed in place |
+
+**Plain Python.** opspec also records ordinary Python types, so a caller (even
+one in another language, like Fiji) can describe each parameter without
+importing the op. What it shows for them is up to the caller: napari, for
+example, shows a choice as a dropdown and a path as a file picker.
+
+| In the signature | opspec records |
+|---|---|
+| `method: Method` (an `Enum`) | a choice, from `Method`'s members |
+| `path: Path` | a path |
+| `x: X \| None = None` | optional |
+| `Annotated[float, {"min": 0, "max": 10}]` | widget hints, passed on as they are |
+| docstring `Args:` | each parameter's description |
+
+**Outputs.** An op can give back its result three ways: return it (the usual
+way), fill a buffer the caller passes in (`Out`), or change one of its inputs in
+place (`Mut`).
+
+| Annotation | It means |
+|---|---|
 | `-> NamedTuple` | several named outputs |
-| `-> LabelsOf[np.ndarray] \| None` | output may be missing |
-| docstring `Args:` | tooltips |
-| `Choices(cpu=..., gpu=...)` | pick an op |
-| `ParamsFor("decon_op")` | the picked op's settings |
+| `-> LabelsOf[np.ndarray] \| None` | the output may be missing |
+| `Out[ImageOf[np.ndarray]]` | the caller allocates the output, the op fills it |
+| `Mut[ImageOf[np.ndarray]]` | the op changes this input in place |
+
+**Picking an op.** For ops that come in versions, like CPU and GPU:
+
+| Annotation | It means |
+|---|---|
+| `Choices(cpu=..., gpu=...)` | the caller picks one of these ops |
+| `ParamsFor("decon_op")` | the settings of the op that was picked |
+
+A long annotation can be given a short alias and then used like any other type.
+The alias means exactly the same as the long form, so it still carries the role
+and the axes:
+
+```python
+from typing import Annotated
+
+import numpy as np
+from opspec.op import Axes, op
+from opspec.types import ImageOf
+
+Plane = Annotated[ImageOf[np.ndarray], Axes("y", "x", "c?")]
+
+
+@op
+def smooth(image: Plane, sigma: float = 2.0) -> np.ndarray: ...
+```
 
 ## Examples
 
