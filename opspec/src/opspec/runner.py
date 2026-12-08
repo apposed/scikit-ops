@@ -15,6 +15,8 @@ from typing import Any, Protocol, runtime_checkable
 
 __all__ = ["Builder", "Runner"]
 
+# Below we define some environment status strings.
+
 #: Importable now.
 READY = "ready"
 #: Built, but from an older definition. It runs, but may not be what the
