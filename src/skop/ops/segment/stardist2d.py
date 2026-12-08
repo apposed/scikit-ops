@@ -31,6 +31,8 @@ from .._util import to_gray
 
 _FLUO = "2D_versatile_fluo"
 _HE = "2D_versatile_he"
+# Larger input aborts StarDist's NMS from about 1e19; see _run.
+_MAX_INPUT = 1e12
 
 
 @op(env="stardist-tf")
@@ -45,6 +47,14 @@ def stardist2d_fluo(
         {"widget_type": "FloatSlider", "min": 0.0, "max": 1.0, "step": 0.05},
     ] = 0.4,
     normalize: bool = True,
+    pmin: Annotated[
+        float,
+        {"widget_type": "FloatSpinBox", "min": 0.0, "max": 100.0, "step": 0.1},
+    ] = 1.0,
+    pmax: Annotated[
+        float,
+        {"widget_type": "FloatSpinBox", "min": 0.0, "max": 100.0, "step": 0.1},
+    ] = 99.8,
 ) -> LabelsOf[np.ndarray]:
     """Detect objects in a fluorescence image with pretrained StarDist.
 
@@ -54,13 +64,18 @@ def stardist2d_fluo(
         prob_thresh: Object probability threshold.
         nms_thresh: Non-maximum suppression threshold.
         normalize: Whether to percentile-normalize the input first.
+        pmin: Percentile mapped to 0 when normalizing.
+        pmax: Percentile mapped to 1 when normalizing. If the two land on
+            the same value -- a mostly empty image -- min and max are used.
 
     Returns:
         A label image, one integer per detected object.
 
     Note: the model weights are downloaded on first use.
     """
-    return _predict(to_gray(image), _FLUO, prob_thresh, nms_thresh, normalize)
+    return _predict(
+        to_gray(image), _FLUO, prob_thresh, nms_thresh, normalize, pmin, pmax
+    )
 
 
 @op(env="stardist-tf")
@@ -75,6 +90,14 @@ def stardist2d_he(
         {"widget_type": "FloatSlider", "min": 0.0, "max": 1.0, "step": 0.05},
     ] = 0.4,
     normalize: bool = True,
+    pmin: Annotated[
+        float,
+        {"widget_type": "FloatSpinBox", "min": 0.0, "max": 100.0, "step": 0.1},
+    ] = 1.0,
+    pmax: Annotated[
+        float,
+        {"widget_type": "FloatSpinBox", "min": 0.0, "max": 100.0, "step": 0.1},
+    ] = 99.8,
 ) -> LabelsOf[np.ndarray]:
     """Detect objects in an H&E-stained image with pretrained StarDist.
 
@@ -84,13 +107,16 @@ def stardist2d_he(
         prob_thresh: Object probability threshold.
         nms_thresh: Non-maximum suppression threshold.
         normalize: Whether to percentile-normalize the input first.
+        pmin: Percentile mapped to 0 when normalizing.
+        pmax: Percentile mapped to 1 when normalizing. If the two land on
+            the same value -- a mostly empty image -- min and max are used.
 
     Returns:
         A label image, one integer per detected object.
 
     Note: the model weights are downloaded on first use.
     """
-    return _predict(image, _HE, prob_thresh, nms_thresh, normalize)
+    return _predict(image, _HE, prob_thresh, nms_thresh, normalize, pmin, pmax)
 
 
 @op(env="stardist-tf")
@@ -106,6 +132,14 @@ def stardist2d_custom(
         {"widget_type": "FloatSlider", "min": 0.0, "max": 1.0, "step": 0.05},
     ] = 0.4,
     normalize: bool = True,
+    pmin: Annotated[
+        float,
+        {"widget_type": "FloatSpinBox", "min": 0.0, "max": 100.0, "step": 0.1},
+    ] = 1.0,
+    pmax: Annotated[
+        float,
+        {"widget_type": "FloatSpinBox", "min": 0.0, "max": 100.0, "step": 0.1},
+    ] = 99.8,
 ) -> LabelsOf[np.ndarray]:
     """Detect objects with a StarDist 2D model loaded from disk.
 
@@ -123,6 +157,9 @@ def stardist2d_custom(
         prob_thresh: Object probability threshold.
         nms_thresh: Non-maximum suppression threshold.
         normalize: Whether to percentile-normalize the input first.
+        pmin: Percentile mapped to 0 when normalizing.
+        pmax: Percentile mapped to 1 when normalizing. If the two land on
+            the same value -- a mostly empty image -- min and max are used.
 
     Returns:
         A label image, one integer per detected object.
@@ -152,7 +189,7 @@ def stardist2d_custom(
     progress(f"Loading model {name}")
     net = StarDist2D(None, name=name, basedir=basedir)
 
-    return _run(net, x, prob_thresh, nms_thresh, normalize)
+    return _run(net, x, prob_thresh, nms_thresh, normalize, pmin, pmax)
 
 
 def _predict(
@@ -161,13 +198,44 @@ def _predict(
     prob_thresh: float,
     nms_thresh: float,
     normalize: bool,
+    pmin: float,
+    pmax: float,
 ) -> np.ndarray:
     """Run one pretrained StarDist 2D model over an already-shaped array."""
     from stardist.models import StarDist2D
 
     progress(f"Loading pretrained model {model}")
     net = StarDist2D.from_pretrained(model)
-    return _run(net, x, prob_thresh, nms_thresh, normalize)
+    return _run(net, x, prob_thresh, nms_thresh, normalize, pmin, pmax)
+
+
+def _normalize(x: np.ndarray, pmin: float, pmax: float) -> np.ndarray | None:
+    """Map percentiles *pmin* and *pmax* to 0 and 1, as csbdeep does.
+
+    Returns None for a blank image, which has no range to map.
+
+    csbdeep's own ``normalize`` divides by ``hi - lo + 1e-20``. That keeps a
+    blank image finite, but not a sparse one: when most pixels are 0, both
+    percentiles are 0 while a few pixels are not, and those land near 1e22.
+    The network turns that into nonsense distances, and StarDist's compiled
+    NMS then aborts the process -- no exception, just a dead worker. So a
+    collapsed range falls back to min and max, and says so.
+    """
+    if not 0.0 <= pmin < pmax <= 100.0:
+        raise ValueError(f"need 0 <= pmin < pmax <= 100, got pmin={pmin}, pmax={pmax}")
+
+    x = np.asarray(x, dtype=np.float32)
+    lo, hi = (float(v) for v in np.percentile(x, [pmin, pmax]))
+    if hi <= lo:
+        lo, hi = float(x.min()), float(x.max())
+        if hi <= lo:
+            return None
+        progress(
+            f"Percentiles {pmin:g} and {pmax:g} are both {lo:g} -- the image is "
+            "mostly one value. Normalizing by min and max instead; raise pmax "
+            "or lower pmin to choose the range yourself."
+        )
+    return (x - lo) / (hi - lo)
 
 
 def _run(
@@ -176,12 +244,40 @@ def _run(
     prob_thresh: float,
     nms_thresh: float,
     normalize: bool,
+    pmin: float = 1.0,
+    pmax: float = 99.8,
 ) -> np.ndarray:
     """Normalize if asked, then predict instances with an already-loaded net."""
-    from csbdeep.utils import normalize as normalize_percentile
+    # Labels are per pixel, so a trailing channel axis is not part of them.
+    blank = np.zeros(np.shape(x)[:2], dtype=np.uint16)
 
     if normalize:
-        x = normalize_percentile(x, 1, 99.8)
+        x = _normalize(x, pmin, pmax)
+        if x is None:
+            progress("The image is blank: nothing to segment")
+            return blank
+
+    # Checked here because StarDist does not: either of these reaches its
+    # compiled NMS, which aborts the whole worker instead of raising.
+    if not np.isfinite(x).all():
+        raise ValueError(
+            "The image has nan or inf values, which StarDist cannot segment."
+        )
+    # The predicted ray lengths scale with the input -- about 3.5x its
+    # maximum -- and NMS aborts once their squares overflow float32, from
+    # around 1e19 in. Input that large comes from normalizing an image whose
+    # percentiles collapsed (csbdeep's divide by 1e-20), e.g. with this op's
+    # normalize off and the image normalized beforehand. The limit is well
+    # below the crash and far above anything StarDist could segment: past
+    # about 1e10 the result is already noise.
+    peak = float(np.abs(x).max())
+    if peak > _MAX_INPUT:
+        raise ValueError(
+            f"The image has values up to {peak:.3g}; StarDist expects roughly "
+            "0 to 1. If it was normalized beforehand, its low and high "
+            "percentiles were probably equal -- a mostly empty image -- so "
+            "turn on this op's normalize, which handles that."
+        )
 
     progress("Predicting instances")
     labels, _ = net.predict_instances(

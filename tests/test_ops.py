@@ -113,6 +113,39 @@ def test_the_two_stardist_models_differ_in_what_they_consume():
     assert next(p for p in he.params if p.name == "image").axes.optional == frozenset()
 
 
+def test_stardist_normalization_survives_a_mostly_empty_image():
+    # csbdeep divides by (hi - lo + 1e-20): with both percentiles 0 and a few
+    # bright pixels, those reach ~1e22, and StarDist's NMS aborts the worker.
+    from skop.ops.segment.stardist2d import _normalize
+
+    image = np.zeros((100, 100), dtype=np.uint8)
+    image[40:45, 40:45] = 255
+    out = _normalize(image, 1.0, 99.8)
+    assert out.min() == 0.0 and out.max() == 1.0
+
+
+def test_stardist_normalization_uses_percentiles_when_they_differ():
+    from skop.ops.segment.stardist2d import _normalize
+
+    image = np.arange(1000, dtype=np.float32)
+    out = _normalize(image, 1.0, 99.0)
+    assert out[10] == pytest.approx(0.0, abs=1e-3)
+    assert out[989] == pytest.approx(1.0, abs=1e-3)
+
+
+def test_stardist_normalization_of_a_blank_image_is_none():
+    from skop.ops.segment.stardist2d import _normalize
+
+    assert _normalize(np.full((10, 10), 7, dtype=np.uint8), 1.0, 99.8) is None
+
+
+def test_stardist_normalization_rejects_crossed_percentiles():
+    from skop.ops.segment.stardist2d import _normalize
+
+    with pytest.raises(ValueError):
+        _normalize(np.zeros((4, 4)), 99.8, 1.0)
+
+
 def test_enum_params_carry_their_choices():
     spec = BY_NAME["skop.ops.segment.starfun3d:segment_nuclei"]
     model = next(p for p in spec.params if p.name == "model")

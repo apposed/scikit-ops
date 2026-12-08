@@ -209,6 +209,37 @@ def test_stardist2d(runner):
 
 
 @pytest.mark.env("stardist-tf")
+def test_stardist2d_segments_a_mostly_empty_image(runner):
+    # Most pixels 0, so the 1st and 99.8th percentiles are both 0. This used
+    # to normalize the bright pixels to ~1e22 and abort the worker in NMS.
+    from skop.ops.segment import stardist2d_fluo
+
+    image = np.zeros((512, 512), dtype=np.uint8)
+    yy, xx = np.mgrid[0:512, 0:512]
+    for cy, cx in [(128, 128), (128, 384), (384, 256)]:
+        image[(yy - cy) ** 2 + (xx - cx) ** 2 < 36] = 255
+    assert np.percentile(image, 99.8) == 0
+
+    labels = runner.run(stardist2d_fluo, image=image)
+    assert labels.max() == 3
+
+
+@pytest.mark.env("stardist-tf")
+def test_stardist2d_refuses_an_image_normalized_beforehand_to_1e22(runner):
+    # The same mostly empty image, normalized the csbdeep way before the op
+    # sees it: values near 1e22, finite, and fatal to StarDist's NMS. The op
+    # must raise, and the worker must survive to run the next call.
+    from skop.ops.segment import stardist2d_fluo
+
+    image = np.zeros((512, 512), dtype=np.float32)
+    image[100:105, 100:105] = 255 / (0 + 1e-20)
+
+    with pytest.raises(Exception, match="StarDist expects roughly 0 to 1"):
+        runner.run(stardist2d_fluo, image=image, normalize=False)
+    assert runner.run(stardist2d_fluo, image=blobs_2d()).max() == 5
+
+
+@pytest.mark.env("stardist-tf")
 def test_stardist2d_reports_progress(runner):
     from skop.ops.segment import stardist2d_fluo
 
