@@ -144,11 +144,10 @@ def plan_tiles(
     cuttable = range(len(shape)) if axes is None else tuple(axes)
     reach = _per_axis(overlap, len(shape), "overlap")
     padding = _per_axis(pad, len(shape), "pad")
-    core = (
-        [min(int(n), size) for n, size in zip(tile_shape, shape)]
-        if tile_shape is not None
-        else list(shape)
-    )
+    core = list(shape)
+    if tile_shape is not None:
+        chosen = _per_axis(tile_shape, len(shape), "tile_shape")
+        core = [min(n, size) for n, size in zip(chosen, shape)]
 
     def extent(axis: int, size: int) -> int:
         # An uncut axis is read whole; a cut one, its core plus overlap.

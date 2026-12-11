@@ -42,61 +42,18 @@ def metadata_of(annotation: Any, cls: type) -> Any:
         for meta in annotation.__metadata__:
             if isinstance(meta, cls):
                 return meta
-    for inner in get_args(annotation):  # e.g. the X in X | None
-        found = metadata_of(inner, cls)
-        if found is not None:
-            return found
+        return metadata_of(annotation.__origin__, cls)  # Annotated[X | None, ...]
+    if _is_union(get_origin(annotation)):
+        for inner in get_args(annotation):  # e.g. the X in X | None
+            found = metadata_of(inner, cls)
+            if found is not None:
+                return found
     return None
-
-
-def base_type_of(annotation: Any) -> Any:
-    """The type without its metadata or ``| None``::
-
-        base_type_of(ImageOf[np.ndarray])     # np.ndarray
-        base_type_of(MasksOf[Array] | None)   # Array
-        base_type_of(float)                   # float
-
-    For an array parameter, this is its array type.
-    """
-    if get_origin(annotation) is Annotated:
-        return annotation.__origin__  # the type in front of the metadata
-    parts = [a for a in get_args(annotation) if a is not type(None)]
-    if type(None) in get_args(annotation) and len(parts) == 1:
-        return base_type_of(parts[0])  # X | None: look at X
-    return annotation
 
 
 def role_of(annotation: Any) -> Role | None:
     """Read the role off an annotation, or ``None`` if it declares no role."""
     return metadata_of(annotation, Role)
-
-
-def dtype_of(annotation: Any) -> Dtype | None:
-    """Read the ``Dtype`` off an annotation, or ``None``."""
-    return metadata_of(annotation, Dtype)
-
-
-def axes_of(annotation: Any) -> Axes | None:
-    """Read the ``Axes`` off an annotation, or ``None``."""
-    return metadata_of(annotation, Axes)
-
-
-def direction_of(annotation: Any) -> Direction | None:
-    """Read the direction off an annotation, or ``None`` for an input."""
-    return metadata_of(annotation, Direction)
-
-
-# -- workflows: parameters that hold other ops --------------------------
-
-
-def choices_of(annotation: Any) -> Choices | None:
-    """Read a ``Choices`` off an annotation, or ``None``."""
-    return metadata_of(annotation, Choices)
-
-
-def params_for_of(annotation: Any) -> ParamsFor | None:
-    """Read a ``ParamsFor`` off an annotation, or ``None``."""
-    return metadata_of(annotation, ParamsFor)
 
 
 def _ui_hints(annotation: Any) -> dict:
@@ -152,7 +109,7 @@ class Choice:
 
     @classmethod
     def from_dict(cls, data: dict) -> Choice:
-        return cls(name=data["name"], value=data["value"])
+        return cls(**data)
 
 
 @dataclass(frozen=True)
@@ -274,13 +231,8 @@ def _axes_dict(axes: Axes) -> dict:
 
 
 def _axes_from_dict(data: dict) -> Axes:
-    result = Axes(variadic=bool(data.get("variadic", False)))
-    slots = tuple(
-        Slot(s.get("name"), bool(s.get("optional", False)))
-        for s in data.get("slots", ())
-    )
-    object.__setattr__(result, "slots", slots)
-    return result
+    slots = (str(Slot(s["name"], s["optional"])) for s in data["slots"])
+    return Axes(*slots, variadic=data["variadic"])
 
 
 def _overlap_dict(overlap: Overlap) -> dict:
@@ -294,14 +246,7 @@ def _overlap_dict(overlap: Overlap) -> dict:
 
 
 def _overlap_from_dict(data: dict) -> Overlap:
-    return Overlap(
-        data.get("pixels", 0),
-        data.get("param"),
-        data.get("scale", 1.0),
-        data.get("of"),
-        data.get("only_if"),
-        data.get("otherwise", 0),
-    )
+    return Overlap(**data)
 
 
 def _peak_memory_dict(peak: PeakMemory) -> dict:
@@ -312,12 +257,7 @@ def _peak_memory_dict(peak: PeakMemory) -> dict:
 
 
 def _peak_memory_from_dict(data: dict) -> PeakMemory:
-    return PeakMemory(
-        data["scale"],
-        data.get("dtype"),
-        data.get("fixed", 0),
-        data.get("device", "cpu"),
-    )
+    return PeakMemory(**data)
 
 
 @dataclass(frozen=True)
@@ -413,15 +353,7 @@ def _choices_from_dict(data: list | None) -> Choices | None:
     import them. Only ``Choices.ids`` works on the result; ``op()`` and
     ``label()`` need the functions.
     """
-    if not data:
-        return None
-    result = Choices()
-    object.__setattr__(
-        result,
-        "options",
-        tuple((entry["label"], entry["op"]) for entry in data),
-    )
-    return result
+    return Choices(**{entry["label"]: entry["op"] for entry in data}) if data else None
 
 
 @dataclass(frozen=True)
@@ -488,7 +420,7 @@ def _resolve_hints(fn: Callable) -> dict:
 
 
 def _outputs_of(
-    return_type: Any, return_role: Role | None, fn: Callable | None = None
+    return_type: Any, return_role: Role | None, fn: Callable
 ) -> tuple[OutputSpec, ...]:
     """An op's outputs; a NamedTuple return is one output per field.
 
@@ -575,13 +507,7 @@ class OpSpec:
         For a computer- or inplace-form op, its buffers. Otherwise one per
         field of a NamedTuple return, or one named "result".
         """
-        if self._outputs is not None:
-            return self._outputs
-        for marker in (OUT, MUT):
-            buffers = tuple(p for p in self.params if p.direction is marker)
-            if buffers:
-                return tuple(OutputSpec(p.name, p.type, p.role) for p in buffers)
-        return _outputs_of(self.return_type, self.return_role)
+        return self._outputs or ()
 
     def to_dict(self) -> dict:
         """A JSON-safe dict, for sending to another process or language.
@@ -682,12 +608,12 @@ class OpSpec:
                     type=_strip(annotation),
                     default=param.default,
                     role=role_of(annotation),
-                    axes=axes_of(annotation),
-                    dtype=dtype_of(annotation),
+                    axes=metadata_of(annotation, Axes),
+                    dtype=metadata_of(annotation, Dtype),
                     ui=_ui_hints(annotation),
-                    direction=direction_of(annotation),
-                    choices=choices_of(annotation),
-                    params_for=params_for_of(annotation),
+                    direction=metadata_of(annotation, Direction),
+                    choices=metadata_of(annotation, Choices),
+                    params_for=metadata_of(annotation, ParamsFor),
                 )
             )
 
@@ -750,21 +676,13 @@ class OpSpec:
             name=f"{module}:{fn.__name__}",
             module=module,
             function=fn.__name__,
-            env=config.env,
             params=tuple(params),
             return_type=_strip(returns),
             return_role=role_of(returns),
             doc=inspect.getdoc(fn),
             form=form,
-            main_thread=config.main_thread,
-            exclusive=config.exclusive,
-            tile=config.tile,
-            overlap=config.overlap,
-            peak_memory=config.peak_memory,
-            pad=config.pad,
-            merge=config.merge,
-            split=config.split,
             _outputs=outputs,
+            **vars(config),  # env, main_thread, exclusive and the tiling hints
         )
         fn.__opspec_spec__ = result
         return result

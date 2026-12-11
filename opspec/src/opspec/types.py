@@ -154,25 +154,15 @@ VectorsOf = Annotated[A, Role.vectors]
 
 # The dtype names Dtype accepts: numpy's, which the array API standard and
 # most array libraries also use. Listed here because opspec doesn't depend
-# on numpy.
-DTYPE_NAMES = frozenset(
-    {
-        "bool",
-        "int8",
-        "int16",
-        "int32",
-        "int64",
-        "uint8",
-        "uint16",
-        "uint32",
-        "uint64",
-        "float16",
-        "float32",
-        "float64",
-        "complex64",
-        "complex128",
-    }
-)
+# on numpy. ITEMSIZE is bytes per element, for memory accounting.
+ITEMSIZE = {
+    **dict.fromkeys(("bool", "int8", "uint8"), 1),
+    **dict.fromkeys(("int16", "uint16", "float16"), 2),
+    **dict.fromkeys(("int32", "uint32", "float32"), 4),
+    **dict.fromkeys(("int64", "uint64", "float64", "complex64"), 8),
+    "complex128": 16,
+}
+DTYPE_NAMES = frozenset(ITEMSIZE)
 
 
 @dataclass(frozen=True, init=False)
@@ -203,7 +193,7 @@ class Dtype:
 
 # -- directions: defines OUT and MUT for input/outputs that the caller needs to allocate--------
 class Direction(Enum):
-    """``OUT`` the caller allocates itand the op fills it;
+    """``OUT`` the caller allocates it and the op fills it;
     ``MUT`` is an input the op changes in place.
     """
 

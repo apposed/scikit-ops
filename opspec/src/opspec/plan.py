@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import math
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from typing import Any
 
 from .axes import Axes, Slot
@@ -25,26 +25,15 @@ CANONICAL = ("x", "y", "z", "c", "t")
 #: CZI and OME-NGFF: ``row`` is ``y``. Other labels (``lifetime``,
 #: ``batch``) pass through unchanged.
 ALIASES = {
-    "col": "x",
-    "cols": "x",
-    "column": "x",
-    "columns": "x",
-    "row": "y",
-    "rows": "y",
-    "pln": "z",
-    "plane": "z",
-    "planes": "z",
-    "slice": "z",
-    "slices": "z",
-    "ch": "c",
-    "chan": "c",
-    "channel": "c",
-    "channels": "c",
-    "frame": "t",
-    "frames": "t",
-    "time": "t",
-    "timepoint": "t",
-    "timepoints": "t",
+    alias: name
+    for name, aliases in {
+        "x": "col cols column columns",
+        "y": "row rows",
+        "z": "pln plane planes slice slices",
+        "c": "ch chan channel channels",
+        "t": "frame frames time timepoint timepoints",
+    }.items()
+    for alias in aliases.split()
 }
 
 
@@ -125,37 +114,18 @@ class AdaptationPlan:
 
     def to_dict(self) -> dict:
         """A JSON-safe dict, for sending to another process."""
-        return {
-            "param": self.param,
-            "input_axes": list(self.input_axes),
-            "mapping": list(self.mapping),
-            "select": [[axis, index] for axis, index in self.select],
-            "iterate": list(self.iterate),
-            "passed": list(self.passed),
-            "transpose": list(self.transpose),
-            "output_axes": list(self.output_axes),
-            "calls": self.calls,
-            "uses_all_data": self.uses_all_data,
-            "warnings": list(self.warnings),
-            "summary": self.summary,
-        }
+        return {key: _nested(list, value) for key, value in asdict(self).items()}
 
     @classmethod
     def from_dict(cls, data: dict) -> AdaptationPlan:
-        return cls(
-            param=data["param"],
-            input_axes=tuple(data["input_axes"]),
-            mapping=tuple(data["mapping"]),
-            select=tuple((axis, index) for axis, index in data["select"]),
-            iterate=tuple(data["iterate"]),
-            passed=tuple(data["passed"]),
-            transpose=tuple(data["transpose"]),
-            output_axes=tuple(data["output_axes"]),
-            calls=data["calls"],
-            uses_all_data=data["uses_all_data"],
-            warnings=tuple(data["warnings"]),
-            summary=data["summary"],
-        )
+        return cls(**{key: _nested(tuple, value) for key, value in data.items()})
+
+
+def _nested(kind: type, value: Any) -> Any:
+    """*value* with every list or tuple in it, at any depth, made a *kind*."""
+    if isinstance(value, (list, tuple)):
+        return kind(_nested(kind, item) for item in value)
+    return value
 
 
 def normalize_axes(axes: str | Sequence[str | None]) -> tuple[str, ...]:

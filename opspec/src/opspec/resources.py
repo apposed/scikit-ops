@@ -12,25 +12,7 @@ import math
 from dataclasses import dataclass
 from typing import Any
 
-from .tile import Overlap
-
-#: Bytes per element, by dtype name. opspec cannot ask numpy.
-_ITEMSIZE = {
-    "bool": 1,
-    "int8": 1,
-    "uint8": 1,
-    "int16": 2,
-    "uint16": 2,
-    "float16": 2,
-    "int32": 4,
-    "uint32": 4,
-    "float32": 4,
-    "int64": 8,
-    "uint64": 8,
-    "float64": 8,
-    "complex64": 8,
-    "complex128": 16,
-}
+from .types import ITEMSIZE
 
 
 def _dtype_name(dtype: Any) -> str:
@@ -38,7 +20,7 @@ def _dtype_name(dtype: Any) -> str:
     name = getattr(dtype, "name", None) if not isinstance(dtype, str) else dtype
     if not isinstance(name, str):
         name = getattr(dtype, "__name__", str(dtype))
-    if name not in _ITEMSIZE:
+    if name not in ITEMSIZE:
         raise ValueError(f"Unknown dtype for memory accounting: {dtype!r}")
     return name
 
@@ -70,32 +52,5 @@ class PeakMemory:
 
     def bytes_for(self, n_elements: int, input_dtype: Any = "uint8") -> int:
         """Peak bytes for an input of *n_elements* elements."""
-        itemsize = _ITEMSIZE[self.dtype or _dtype_name(input_dtype)]
+        itemsize = ITEMSIZE[self.dtype or _dtype_name(input_dtype)]
         return math.ceil(self.scale * n_elements * itemsize) + self.fixed
-
-
-@dataclass(frozen=True, init=False)
-class Resources:
-    """What an op needs to run::
-
-        Resources(peak_memory=PeakMemory(16, "float32", device="gpu"),
-                  pad=Overlap(param="psf", of="shape", scale=0.5))
-
-    - ``peak_memory``: its peak memory, as a ``PeakMemory``.
-    - ``pad``: how far it pads its input on each side, as an ``Overlap`` or
-      a number of pixels. ``peak_memory`` then counts the padded size. An
-      FFT op pads by part of its kernel; with ``Overlap(only_if=...)`` the
-      padding, and so the memory, can depend on a parameter.
-    """
-
-    peak_memory: PeakMemory | None
-    pad: Overlap | None
-
-    def __init__(
-        self,
-        peak_memory: PeakMemory | None = None,
-        pad: Overlap | int | None = None,
-    ) -> None:
-        # frozen blocks normal assignment, so set fields as dataclass does.
-        object.__setattr__(self, "peak_memory", peak_memory)
-        object.__setattr__(self, "pad", Overlap(pad) if isinstance(pad, int) else pad)

@@ -42,7 +42,7 @@ Never ported, rather than dropped:
 
 - `@op(main_thread=..., exclusive=...)`, and the same fields on `OpSpec` and
   in the wire form.
-- `Choices` and `ParamsFor`, with `choices_of`, `params_for_of`, and
+- `Choices` and `ParamsFor`, read with `metadata_of` into
   `ParamSpec.choices` and `.params_for`, so workflows can offer a menu of
   ops and their settings.
 - `OpSpec.is_workflow`, read against K4: an op with no environment.
