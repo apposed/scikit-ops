@@ -52,6 +52,25 @@ oprunner = ">=0.1.0.dev0"
 
 Only pixi is supported so far.
 
+### Where the files go
+
+Group ops by what they do, one namespace each (`threshold`, `segment`, ...).
+Whether a namespace is one file or a folder depends on the environments:
+
+- **One module** when the ops are small variations sharing one environment.
+  All the scikit-ops thresholding ops are a few lines each against
+  `skimage.filters`, so they live together in `threshold.py`.
+- **A package with one module per op** when they don't. The segmentation ops
+  use several environments and each has its own models and types, so each
+  gets a file, and `segment/__init__.py` imports them.
+
+Callers write `from skop.ops.segment import cellpose4` either way, so a
+module can grow into a package later without breaking anyone.
+
+An op that needs several files of its own becomes a package too
+(`segment/unseg/`). Modules whose names start with an underscore are skipped
+when ops are discovered, so put shared helpers and vendored code there.
+
 ### Tiling
 
 Tiling hints are optional. The runner can use this information to tile an
