@@ -44,6 +44,8 @@ def train_monai_unet(
     ] = 0,
     dataset_id: str = "",
     use_gpu: bool = True,
+    val_images: list[str] | None = None,
+    val_labels: list[str] | None = None,
 ) -> str:
     """Train a 2D MONAI UNet and write it to disk.
 
@@ -71,9 +73,13 @@ def train_monai_unet(
         normalize: Percentile-normalize each patch. Off by default: patches
             from napari-ai-lab are normalized when they are written.
         val_size: Pairs held out from the end for validation. 0 for none.
+            Ignored when ``val_images`` are given.
         save_interval: Save a ``<name>_checkpoint.pth`` every this many
             epochs. 0 for none.
         dataset_id: Label for the training data, recorded in the history.
+        val_images: Validation patches, e.g. from validation label boxes,
+            used instead of holding ``val_size`` training pairs back.
+        val_labels: Their labels, matched by position.
         use_gpu: Use the GPU when there is one.
 
     Returns:
@@ -90,6 +96,16 @@ def train_monai_unet(
 
     from .._monai import build_unet, load_model, prepare, save_model, unet_config
 
+    if val_images:
+        if len(val_images) != len(val_labels or []):
+            raise ValueError(
+                f"{len(val_images)} validation images and "
+                f"{len(val_labels or [])} validation labels."
+            )
+        # Appended, so the existing hold-out-from-the-end takes exactly them.
+        images = [*images, *val_images]
+        labels = [*labels, *val_labels]
+        val_size = len(val_images)
     if len(images) != len(labels):
         raise ValueError(
             f"{len(images)} images and {len(labels)} labels: the lists must "
@@ -222,6 +238,9 @@ def train_monai_unet(
             save_model(net, config, model_path.with_name(f"{name}_checkpoint.pth"))
 
     save_model(net, config, model_path)
+    # Whole pickled network too, for one-line loading outside scikit-ops:
+    # torch.load("<name>_full.pth", weights_only=False).
+    torch.save(net, model_path.with_name(f"{name}_full.pth"))
     # Suffix dropped, so the history is <name>_history.csv; both sides
     # dropped, so continuing the same model still continues its curve.
     write_history(
