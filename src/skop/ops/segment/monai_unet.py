@@ -44,7 +44,7 @@ def monai_unet(
         normalize: Percentile-normalize (1-99) first, as the training
             patches were.
         label_background: On, background is label 1 and every class has a
-            label. Off, background is 0, as though unlabelled.
+            label. Off, background is 0; other classes keep their labels.
         use_gpu: Use the GPU when there is one.
 
     Returns:
@@ -91,4 +91,10 @@ def monai_unet(
     if factor != 1:
         classes = F.interpolate(classes, size=(height, width), mode="nearest")
     classes = classes[0, 0].cpu().numpy().astype(np.uint16)
-    return classes + 1 if label_background else classes
+    if not config.get("sparse", True):
+        # Trained on full labels: 0 was a class. As before this fix.
+        return classes + 1 if label_background else classes
+    labels = classes + 1  # sparse: the label numbers used in training, 1 is background
+    if not label_background:
+        labels[labels == 1] = 0  # background hidden; other classes keep theirs
+    return labels
