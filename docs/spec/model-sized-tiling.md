@@ -1,6 +1,6 @@
 # Spec — tiling sized by a model
 
-**Status:** built and tried on vessels_ds2, 2026-12-18. Not committed. Update as things are tried.
+**Status:** built and tried on vessels_ds2, 2026-12-18. Update as things are tried.
 
 ## Why
 
