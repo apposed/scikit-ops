@@ -1,21 +1,23 @@
 # Running ops
 
-opspec defines a runner protocol,
-[`opspec.runner.Runner`](https://github.com/apposed/scikit-ops/blob/main/opspec/src/opspec/runner.py),
-and [oprunner](https://github.com/apposed/scikit-ops/tree/main/oprunner) is an
-implementation of it.
+## Runner protocol
 
-- **The interface is in opspec.** A runner is anything with a `run(op, args, ...)`
-  method that calls an op and returns its result: the `Runner` protocol in
-  `opspec.runner`. Runners that build environments also follow its `Builder`
-  protocol.
-- **Runners can differ a lot.** One might run every op right here in the
-  caller's process, another might only slice and tile inputs, another might
-  record every call.
-- **oprunner is ours.** It runs each op in its own environment, built the first
-  time it is needed, in a worker process that stays up between calls.
+- A runner is anything with a `run(op, args, ...)` method that calls an op
+  and returns its result:
+  [`opspec.runner.Runner`](https://github.com/apposed/scikit-ops/blob/main/opspec/src/opspec/runner.py).
+- A runner does not have to handle all of the op's description:
+  environment, axes, memory.
+- Simple: run the op in another thread. Complex: build environments with
+  pixi, tile, and schedule jobs across GPUs or an HPC cluster.
+- [oprunner](https://github.com/apposed/scikit-ops/tree/main/oprunner) is
+  scikit-ops' implementation. It:
+  - runs ops in worker environments, via appose
+  - reads the op's types, so the right kind of array gets passed (numpy, if
+    the op needs it)
+  - loops over the axes the op doesn't handle, from its axes annotation
+  - tiles from its memory information
 
-## The runner
+## Calling the runner
 
 ```python
 from oprunner import Runner
@@ -149,6 +151,15 @@ p = plan(smooth2d, "image", data, list("tzyx"),
 
 ### Too big for memory
 
+The caller decides the memory budget: a share of the available memory, or a
+size. The lead developer of a napari runner could give ops 40% of the GPU; a
+user could choose in a setting; a notebook author could pick a size. Not
+given: 85%.
+
+#### Deconvolution
+
+- The PSF sets the overlap; `memory` sets the budget, or `Tiler` a tile size.
+
 ```python
 from oprunner import Tiler
 from skop.ops.deconvolve import richardson_lucy_cupy
@@ -159,6 +170,19 @@ psf = runner.run(gaussian_psf, xy_dim=64, xy_sigma=2.0, z_dim=32, z_sigma=3.0)
 result = runner.run(richardson_lucy_cupy, image=volume, psf=psf, memory="4G")
 result = runner.run(richardson_lucy_cupy, image=volume, psf=psf,
                     tiler=Tiler(tile_shape=(64, 512, 512)))
+```
+
+#### PyTorch model
+
+- A sizing op, `@op(..., sizing=...)`, reads the model in the op's
+  environment and works out the overlap and memory.
+
+```python
+from skop.ops.segment.monai_unet import monai_unet
+
+labels = runner.run(monai_unet, image=volume, model="models/vessels.pth")
+labels = runner.run(monai_unet, image=volume, model="models/vessels.pth",
+                    memory=0.4)
 ```
 
 ### Into a zarr array
