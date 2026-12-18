@@ -5,7 +5,7 @@ Paths in, a path out, like every training op (design 0011). The model is
 ``skop.ops.segment.monai_unet`` reads back.
 
 Sparse labels: 0 is unlabelled and ignored, 1 is background, 2.. the classes.
-2D patches only for now; the .json records ``spatial_dims`` for 3D later.
+2D or 3D patches (``spatial_dims``); the .json records which.
 """
 
 from __future__ import annotations
@@ -25,6 +25,7 @@ def train_monai_unet(
     model_dir: str,
     name: str = "monai_unet",
     initial_model: str = "",
+    spatial_dims: Annotated[int, {"widget_type": "SpinBox", "min": 2, "max": 3}] = 2,
     sparse: bool = True,
     num_classes: Annotated[int, {"widget_type": "SpinBox", "min": 0, "max": 255}] = 0,
     class_weights: list[float] | None = None,
@@ -47,22 +48,25 @@ def train_monai_unet(
     val_images: list[str] | None = None,
     val_labels: list[str] | None = None,
 ) -> str:
-    """Train a 2D MONAI UNet and write it to disk.
+    """Train a 2D or 3D MONAI UNet and write it to disk.
 
     Args:
-        images: Paths to the input patches, (Y, X) or (Y, X, RGB).
+        images: Paths to the input patches, (Y, X) or (Z, Y, X), with RGB
+            last if colour.
         labels: Paths to the label patches, matched to ``images`` by position.
         model_dir: Directory to write the model into.
         name: Model name; written as ``<name>.pth`` and ``<name>.json``.
         initial_model: A ``.pth`` to continue from; it brings its own
             architecture, and the depth/features/dropout here are ignored.
             The same path as the output continues its history too.
+        spatial_dims: 2 for planes, 3 for volumes.
         sparse: 0 in a label means unlabelled, and is left out of the loss.
         num_classes: Output classes. 0 counts them from the labels: the
             highest label if sparse, one more if not.
         class_weights: Loss weight per class, in label order. Missing
             entries are 1. Raise a rare class's weight to stop it vanishing.
-        depth: Levels in the UNet. Patches must be at least 2**depth across.
+        depth: Levels in the UNet. Patches must be at least 2**depth across,
+            in Z too for 3D.
         features: Channels at the first level; doubled at each level after.
         dropout: Dropout probability.
         epochs: Passes over the training set.
@@ -123,7 +127,7 @@ def train_monai_unet(
     progress(f"Reading {len(images)} pairs", 0, len(images))
     X, Y, skipped = [], [], 0
     for i, (image_path, label_path) in enumerate(zip(images, labels)):
-        x = prepare(imread(image_path), None, normalize)
+        x = prepare(imread(image_path), None, normalize, spatial_dims)
         y = np.asarray(imread(label_path)).astype(np.int64)
         if y.shape != x.shape[1:]:
             raise ValueError(f"{label_path} is {y.shape}; its image is {x.shape[1:]}")
@@ -139,7 +143,11 @@ def train_monai_unet(
     X = torch.from_numpy(np.stack(X))
     Y = torch.from_numpy(np.stack(Y))[:, None]
     if downsize_factor != 1:
-        size = (X.shape[-2] // downsize_factor, X.shape[-1] // downsize_factor)
+        size = (
+            *X.shape[2:-2],
+            X.shape[-2] // downsize_factor,
+            X.shape[-1] // downsize_factor,
+        )
         X = F.interpolate(X, size=size, mode="area")
         Y = F.interpolate(Y.float(), size=size, mode="nearest").long()
     Y = Y[:, 0]
@@ -154,6 +162,13 @@ def train_monai_unet(
             "least one other class."
         )
 
+    smallest = min(X.shape[2:])
+    if smallest < 2**depth:
+        raise ValueError(
+            f"Patches are {tuple(X.shape[2:])}; a depth-{depth} UNet needs at "
+            f"least {2**depth} on every axis. Lower the depth or use bigger patches."
+        )
+
     in_channels = X.shape[1]
     if initial_model:
         net, config = load_model(initial_model, device)
@@ -162,6 +177,11 @@ def train_monai_unet(
                 f"{initial_model} is an older pickled network. Continue from "
                 "a model this op wrote."
             )
+        if config["spatial_dims"] != spatial_dims:
+            raise ValueError(
+                f"{initial_model} is a {config['spatial_dims']}D model; the "
+                f"patches are {spatial_dims}D."
+            )
         if (config["in_channels"], config["out_channels"]) != (in_channels, n_classes):
             raise ValueError(
                 f"{initial_model} takes {config['in_channels']} channels to "
@@ -169,11 +189,14 @@ def train_monai_unet(
                 f"{in_channels} to {n_classes}."
             )
     else:
-        config = unet_config(in_channels, n_classes, depth, features, dropout)
+        config = unet_config(
+            in_channels, n_classes, depth, features, dropout, spatial_dims
+        )
         net = build_unet(config).to(device)
     config = {
         **config,
-        "axes": "YX" if in_channels == 1 else "YXC",
+        "axes": ("YX" if spatial_dims == 2 else "ZYX")
+        + ("" if in_channels == 1 else "C"),
         "sparse": sparse,
         "downsize_factor": downsize_factor,
     }
