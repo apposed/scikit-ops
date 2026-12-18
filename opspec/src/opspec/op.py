@@ -128,6 +128,7 @@ class _OpConfig:
     pad: Overlap | None = None
     merge: str | None = None
     split: tuple[str, ...] = ()
+    sizing: str | None = None
 
 
 def op(
@@ -142,6 +143,7 @@ def op(
     pad: Overlap | int | None = None,
     merge: str | None = None,
     split: tuple[str, ...] | None = None,
+    sizing: str | None = None,
 ) -> Callable:
     """Declare a function as an op.
 
@@ -177,6 +179,11 @@ def op(
         split: The axes a tile may be cut along, named as in the tiled
             input's ``Axes``. ``("y", "x")`` keeps z whole, as decon wants
             with a PSF long in z. Left out, any axis may be cut.
+        sizing: An op, as ``"module:function"``, that works out the overlap
+            and peak memory from the call's arguments, for when they depend on
+            something only the op's environment can read, such as a model
+            file. It returns ``{"halo", "bytes_per_voxel", "fixed",
+            "device"}``; the runner calls it before planning tiles.
     """
 
     def decorate(f: Callable) -> Callable:
@@ -190,6 +197,7 @@ def op(
             pad=Overlap(pad) if isinstance(pad, int) else pad,
             merge=merge,
             split=tuple(split or ()),
+            sizing=sizing,
         )
         return f
 

@@ -480,6 +480,12 @@ class OpSpec:
     pad: Overlap | None = None
     merge: str | None = None
     split: tuple[str, ...] = ()
+    #: An op, "module:function", giving overlap and peak memory for a call.
+    sizing: str | None = None
+    #: Per call, from the sizing op: the most tiles worth running, and what
+    #: to tell the user when a plan needs more. Not sent.
+    max_tiles: int | None = field(default=None, compare=False)
+    advice: str | None = field(default=None, compare=False)
 
     #: The outputs, as ``from_op`` worked them out or as read from the wire.
     #: Off the wire the return type is only a name, so they can't be derived.
@@ -539,6 +545,7 @@ class OpSpec:
             **({"pad": _overlap_dict(self.pad)} if self.pad else {}),
             **({"merge": self.merge} if self.merge else {}),
             **({"split": list(self.split)} if self.split else {}),
+            **({"sizing": self.sizing} if self.sizing else {}),
         }
 
     @classmethod
@@ -574,6 +581,7 @@ class OpSpec:
             pad=_overlap_from_dict(data["pad"]) if data.get("pad") else None,
             merge=data.get("merge"),
             split=tuple(data.get("split", ())),
+            sizing=data.get("sizing"),
             _outputs=tuple(OutputSpec.from_dict(o) for o in data.get("outputs", ())),
         )
 

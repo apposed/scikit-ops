@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import shutil
 import subprocess
+import sys
 import tempfile
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -57,18 +58,61 @@ def default_budget(
 
     For ``device="gpu"``, *fraction* of the GPU's free memory (``gpu_free``),
     or None when that cannot be found out -- and then nothing is tiled.
+
+    On Windows, free commit (RAM plus page file) counts too. The WDDM driver
+    charges GPU memory to the process's commit, 1:1 (measured, spec
+    model-sized-tiling), so a GPU op must fit in both.
     """
     if device == "gpu":
         free = gpu_free()
-        return None if free is None else max(0, int(fraction * free))
+        if free is None:
+            return None
+        if sys.platform == "win32":
+            free = min(free, _ram_free())
+        return max(0, int(fraction * free))
+    return max(0, int(fraction * _ram_free()))
 
+
+def _ram_free() -> int:
+    """Bytes of RAM free now: less if a cgroup or, on Windows, commit says so."""
     import psutil
 
     available = psutil.virtual_memory().available
     room = _cgroup_headroom()
     if room is not None:
         available = min(available, room)
-    return max(0, int(fraction * available))
+    commit = _commit_free()
+    if commit is not None:
+        available = min(available, commit)
+    return available
+
+
+def _commit_free() -> int | None:
+    """Free commit on Windows, RAM plus page file; None elsewhere."""
+    if sys.platform != "win32":
+        return None
+    import ctypes
+
+    class Status(ctypes.Structure):
+        _fields_ = [("dwLength", ctypes.c_uint32), ("dwMemoryLoad", ctypes.c_uint32)]
+        _fields_ += [
+            (name, ctypes.c_uint64)
+            for name in (
+                "ullTotalPhys",
+                "ullAvailPhys",
+                "ullTotalPageFile",
+                "ullAvailPageFile",
+                "ullTotalVirtual",
+                "ullAvailVirtual",
+                "ullAvailExtendedVirtual",
+            )
+        ]
+
+    status = Status()
+    status.dwLength = ctypes.sizeof(status)
+    if not ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(status)):
+        return None
+    return status.ullAvailPageFile
 
 
 def gpu_free() -> int | None:

@@ -179,6 +179,15 @@ else:  # pragma: no cover
     atexit.register(_close_live_runners)
 
 
+
+def _stamp(value: Any) -> Any:
+    """A file argument with its modification time, so a rewritten model is
+    sized again; anything else as it is, or as text."""
+    if isinstance(value, (str, Path)) and Path(value).is_file():
+        return f"{value}@{Path(value).stat().st_mtime_ns}"
+    return value if isinstance(value, (int, float, bool, type(None))) else str(value)
+
+
 class Runner:
     """Builds environments, keeps workers warm, and dispatches op calls."""
 
@@ -483,6 +492,42 @@ class Runner:
 
     # -- running ---------------------------------------------------------
 
+    def _sized(self, spec: OpSpec, call_args: dict, variant: str | None) -> OpSpec:
+        """*spec* with overlap and peak memory from its sizing op, for this call.
+
+        The sizing op runs in the op's environment, so it can read what the
+        host cannot, such as a model file. Cached per arguments and file date.
+        """
+        import dataclasses
+        import importlib
+
+        from opspec.op import Overlap, PeakMemory
+
+        module, function = spec.sizing.split(":")
+        sizing = getattr(importlib.import_module(module), function)
+        names = {p.name for p in OpSpec.from_op(sizing).params}
+        args = {name: value for name, value in call_args.items() if name in names}
+        key = (spec.sizing, json.dumps({k: _stamp(v) for k, v in args.items()}))
+        cache = self.__dict__.setdefault("_sizes", {})
+        if key not in cache:
+            cache[key] = self.run(
+                sizing, args, variant=variant, tiler=_tiling.Tiler.off()
+            )
+        size = cache[key]
+        return dataclasses.replace(
+            spec,
+            overlap=Overlap(int(size["halo"])),
+            # Bytes per input element, so counted as uint8 (one byte each).
+            peak_memory=PeakMemory(
+                float(size["bytes_per_voxel"]),
+                "uint8",
+                fixed=int(size.get("fixed", 0)),
+                device=size.get("device", "cpu"),
+            ),
+            max_tiles=size.get("max_tiles"),
+            advice=size.get("advice"),
+        )
+
     def run(
         self,
         fn: Callable,
@@ -551,7 +596,20 @@ class Runner:
 
         if tiler is None:
             tiler = _tiling.Tiler.off() if memory == "off" else _tiling.Tiler(memory)
-        plan = tiler.plan(spec, call_args)
+        if spec.sizing and tiler.enabled:
+            spec = self._sized(spec, call_args, variant)
+        try:
+            plan = tiler.plan(spec, call_args)
+        except ValueError as error:
+            if spec.advice and str(error).startswith("Not enough memory"):
+                raise ValueError(f"{error}. {spec.advice}") from None
+            raise
+        if plan is not None and spec.max_tiles and plan.calls > spec.max_tiles:
+            # Low memory: the tiles get tiny, mostly overlap, and take hours.
+            raise ValueError(
+                f"Not enough memory: this would need {plan.calls} tiles, more "
+                f"than {spec.max_tiles}. {spec.advice or ''}".strip()
+            )
         if plan is not None and plan.calls > 1:
             if axes or any(_adapts(p) for p in (plans or {}).values()):
                 raise NotImplementedError(

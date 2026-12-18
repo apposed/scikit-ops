@@ -158,7 +158,7 @@ def test_an_axis_left_out_is_never_cut():
 
 
 def test_an_impossible_budget_says_so():
-    with pytest.raises(ValueError, match="Cannot fit"):
+    with pytest.raises(ValueError, match="Not enough memory"):
         plan_tiles((100, 100), "uint8", FLOAT_PAIR, 1000, overlap=20)
 
 

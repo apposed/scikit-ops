@@ -101,6 +101,14 @@ def _per_axis(value: int | Sequence[int], ndim: int, what: str) -> tuple[int, ..
     return value
 
 
+def _size(n: int) -> str:
+    """Bytes as a person reads them: 13.3 GB, 2.0 MB, 512 bytes."""
+    for unit, scale in (("GB", 2**30), ("MB", 2**20)):
+        if n >= scale:
+            return f"{n / scale:.1f} {unit}"
+    return f"{n} bytes"
+
+
 def plan_tiles(
     shape: Sequence[int],
     dtype: Any,
@@ -168,8 +176,9 @@ def plan_tiles(
         candidates = [axis for axis in cuttable if core[axis] > 1]
         if not candidates:
             raise ValueError(
-                f"Cannot fit {budget} bytes: the smallest tile, with overlap "
-                f"{overlap}, needs {cost(core)}"
+                f"Not enough memory: the smallest tile, {tuple(core)} with "
+                f"overlap {overlap}, needs {_size(cost(core))}; "
+                f"{_size(budget)} is free"
             )
         axis = max(candidates, key=lambda a: core[a])
         core[axis] = math.ceil(core[axis] / 2)
