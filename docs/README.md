@@ -80,3 +80,4 @@ package in this repository, with its own design notes:
 | [per-object-features.md](spec/per-object-features.md) | How a value per detected object should travel |
 | [fiji-collections.md](spec/fiji-collections.md) | More than one op collection in Fiji (proposed) |
 | [multiscale.md](spec/multiscale.md) | Multiscale data as an Array of its current level (proposed) |
+| [model-sized-tiling.md](spec/model-sized-tiling.md) | Tile sizes and overlap read from a model file, for a UNet (built, tried on one volume) |
