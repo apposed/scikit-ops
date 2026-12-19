@@ -8,8 +8,10 @@ project = "scikit-ops"
 
 extensions = ["myst_parser", "sphinx_copybutton"]
 myst_enable_extensions = ["colon_fence"]
+myst_heading_anchors = 3  # links like page.md#heading
 
 exclude_patterns = ["_build"]
+templates_path = ["_templates"]  # layout.html: scikit-ops as the menu's parent
 
 html_theme = "sphinx_rtd_theme"
 html_title = "scikit-ops"

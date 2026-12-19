@@ -1,13 +1,13 @@
 # Writing ops
 
 An op is a plain Python function with an `@op` decorator, with optional
-arguments that describe the environment and tiling. The op's parameters are
+arguments that set the environment and tiling. The op's parameters are
 annotated to show their role, type, the axes to process, and other information.
 
 ## The decorator
 
 `@op` marks a function as an op. It doesn't change the function, so calling
-it directly still works. The op decorator arguments say which environment the op runs in, and optionally
+it directly still works. The op decorator arguments set which environment the op runs in, and optionally
 whether it needs tiling. 
 
 ### Op definition and environment specification
@@ -52,25 +52,6 @@ oprunner = ">=0.1.0.dev0"
 
 Only pixi is supported so far.
 
-### Where the files go
-
-Group ops by what they do, one namespace each (`threshold`, `segment`, ...).
-Whether a namespace is one file or a folder depends on the environments:
-
-- **One module** when the ops are small variations sharing one environment.
-  All the scikit-ops thresholding ops are a few lines each against
-  `skimage.filters`, so they live together in `threshold.py`.
-- **A package with one module per op** when they don't. The segmentation ops
-  use several environments and each has its own models and types, so each
-  gets a file, and `segment/__init__.py` imports them.
-
-Callers write `from skop.ops.segment import cellpose4` either way, so a
-module can grow into a package later without breaking anyone.
-
-An op that needs several files of its own becomes a package too
-(`segment/unseg/`). Modules whose names start with an underscore are skipped
-when ops are discovered, so put shared helpers and vendored code there.
-
 ### Tiling
 
 Tiling hints are optional. The runner can use this information to tile an
@@ -114,11 +95,15 @@ And one with all the hints:
 
 ## Annotations
 
-A **role** describes how a parameter will be used: `ImageOf`, `LabelsOf`,
+### Roles
+
+A **role** defines how a parameter will be used: `ImageOf`, `LabelsOf`,
 `MasksOf`, `BoxesOf` or `PointsOf`. Together, a role and an array type work like
 a template: `ImageOf[np.ndarray]` is an image held in a numpy array. The caller
 and the op can both use the role to decide how to handle the parameter; for
 example, a renderer may display labels differently from images.
+
+### Types
 
 An array parameter has both a type and a dtype. The **array type** is the
 container the op receives: `np.ndarray` for numpy only, or `Array` for any
@@ -133,6 +118,8 @@ inside it: `uint8`, `uint16`, `float32` and so on.
 | `LabelsOf[np.ndarray]` | a label that uses numpy array |
 | `MasksOf`, `BoxesOf`, `PointsOf` | other roles |
 
+### Axes
+
 Annotations can also have **Axes** hints, which the caller can use to slice the
 inputs correctly. For example, an op that works only on x and y for a parameter
 can express this with `Axes("y", "x")`, and the caller can then slice a
@@ -144,6 +131,8 @@ can express this with `Axes("y", "x")`, and the caller can then slice a
 | `Annotated[ImageOf[np.ndarray], Axes("y", "x", "c?")]` | 2-D, plus a channel axis if there is one |
 | `Annotated[ImageOf[np.ndarray], Axes(variadic=True)]` | any number of axes; the op handles them, nothing is looped |
 
+### Dtype
+
 Annotations can also have a **Dtype** hint, which lists the dtypes (the kind of
 number in the array, such as `uint8` or `float32`) the op accepts. The caller
 can use it to convert the input, or to warn, before calling the op.
@@ -152,7 +141,9 @@ can use it to convert the input, or to warn, before calling the op.
 |---|---|
 | `Annotated[ImageOf[np.ndarray], Dtype("uint8", "uint16")]` | only these dtypes |
 
-**Plain Python.** opspec also records ordinary Python types, so a caller (even
+### Plain Python
+
+opspec also records ordinary Python types, so a caller (even
 one in another language, like Fiji) can describe each parameter without
 importing the op. What it shows for them is up to the caller: napari, for
 example, shows a choice as a dropdown and a path as a file picker.
@@ -165,7 +156,9 @@ example, shows a choice as a dropdown and a path as a file picker.
 | `Annotated[float, {"min": 0, "max": 10}]` | widget hints, passed on as they are |
 | docstring `Args:` | each parameter's description |
 
-**Outputs.** An op can give back its result three ways: return it (the usual
+### Outputs
+
+An op can give back its result three ways: return it (the usual
 way), fill a buffer the caller passes in (`Out`), or change one of its inputs in
 place (`Mut`).
 
@@ -176,12 +169,16 @@ place (`Mut`).
 | `Out[ImageOf[np.ndarray]]` | the caller allocates the output, the op fills it |
 | `Mut[ImageOf[np.ndarray]]` | the op changes this input in place |
 
-**Picking an op.** For ops that come in versions, like CPU and GPU:
+### Picking an op
+
+For ops that come in versions, like CPU and GPU:
 
 | Annotation | It means |
 |---|---|
 | `Choices(cpu=..., gpu=...)` | the caller picks one of these ops |
 | `ParamsFor("decon_op")` | the settings of the op that was picked |
+
+### Aliases
 
 A long annotation can be given a short alias and then used like any other type.
 The alias means exactly the same as the long form, so it still carries the role
@@ -203,7 +200,7 @@ def smooth(image: Plane, sigma: float = 2.0) -> np.ndarray: ...
 
 ## Examples
 
-### The smallest op
+### A simple op
 
 ```python
 import numpy as np
@@ -223,7 +220,7 @@ def smooth(image: ImageOf[np.ndarray], sigma: float = 2.0) -> ImageOf[np.ndarray
     return gaussian(image, sigma)
 ```
 
-### Any array type: one plane, read lazily
+### An op that works on any 3D array
 
 ```python
 from typing import Annotated
@@ -240,7 +237,11 @@ def middle_plane(
     return image[image.shape[0] // 2]
 ```
 
-### Labels out, with a dropdown and a slider
+### An op with a Labels role return type
+
+This op also takes an enumeration (`Method`), and the `blur` parameter is
+annotated with a min and max. This information can be used to create a GUI,
+for example a dropdown for `method` and a slider for `blur`.
 
 ```python
 from enum import Enum

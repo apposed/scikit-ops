@@ -1,0 +1,31 @@
+{#- The start page as parent of the whole menu: scikit-ops > opspec > Writing ops.
+    Sphinx never lists the start page itself, so every level moves down one. -#}
+{%- extends "!layout.html" %}
+
+{%- block extrahead %}
+  {{ super() }}
+  <style>
+    /* Its open/close button would fold the whole menu away. */
+    .wy-menu-vertical li.menu-home > a > button.toctree-expand { display: none; }
+  </style>
+{%- endblock %}
+
+{%- block menu %}
+  {%- set ns = namespace(menu=toctree(maxdepth=theme_navigation_depth|int,
+                                      collapse=theme_collapse_navigation|tobool,
+                                      includehidden=theme_includehidden|tobool,
+                                      titles_only=theme_titles_only|tobool)) %}
+  {#- Deepest first, so no level is moved twice. -#}
+  {%- for n in range(10, 0, -1) %}
+    {%- for end in ['"', ' '] %}
+      {%- set ns.menu = ns.menu | replace('class="toctree-l' ~ n ~ end,
+                                          'class="toctree-l' ~ (n + 1) ~ end) %}
+    {%- endfor %}
+  {%- endfor %}
+  <ul class="current">
+    <li class="toctree-l1 current menu-home" aria-expanded="true">
+      <a class="reference internal{% if pagename == root_doc %} current{% endif %}" href="{{ pathto(root_doc) }}">{{ project }}</a>
+      {{ ns.menu }}
+    </li>
+  </ul>
+{%- endblock %}

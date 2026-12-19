@@ -44,7 +44,7 @@ step through it, or test it like any other function.
 
 ## Additional inputs
 
-`run` can take extra arguments in addition to the ops arguments.  The additional arguments describe how to run the op. 
+`run` can take extra arguments in addition to the ops arguments.  The additional arguments set how to run the op. 
 
 ```python
 runner.run(stardist2d_fluo, image=stack, prob_thresh=0.5,  # the op's arguments
@@ -234,6 +234,9 @@ for spec in specs:
 for failure in failures:
     print(failure)                    # a module that would not import
 ```
+
+Modules whose names start with an underscore are skipped by `discover`, so
+shared helpers and vendored code can go in them.
 
 ### Running with oprunner 
 
