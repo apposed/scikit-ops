@@ -21,6 +21,8 @@ from opspec.op import op
 from opspec.runtime import progress
 from opspec.types import ImageOf, LabelsOf, PointsOf
 
+from .._util import take_only_what_is_needed
+
 _ZENODO = "https://zenodo.org/records/10518151/files/model_{name}.zip?download=1"
 
 
@@ -69,6 +71,7 @@ def segment_nuclei(
     Returns:
         A label volume, and the detected nucleus centers as (N, 3) points.
     """
+    take_only_what_is_needed()
     from csbdeep.utils import normalize as normalize_percentile
     from stardist.models import StarDist3D
 

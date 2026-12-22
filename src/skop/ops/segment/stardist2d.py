@@ -27,12 +27,18 @@ from opspec.op import Axes, op
 from opspec.runtime import progress
 from opspec.types import ImageOf, LabelsOf
 
-from .._util import to_gray
+from .._util import keep_loaded, modified, take_only_what_is_needed, to_gray
 
 _FLUO = "2D_versatile_fluo"
 _HE = "2D_versatile_he"
 # Larger input aborts StarDist's NMS from about 1e19; see _run.
 _MAX_INPUT = 1e12
+# The edge, in pixels, tiles=0 keeps each tile near: small enough that a
+# whole photo fits a laptop GPU. TensorFlow keeps its peak for good, so the
+# peak is what the rest of the session has to live with.
+_TILE = 1024
+#: The model last asked for, kept loaded for the next call; see keep_loaded.
+_loaded: dict = {}
 
 
 @op(env="stardist-tf")
@@ -55,6 +61,7 @@ def stardist2d_fluo(
         float,
         {"widget_type": "FloatSpinBox", "min": 0.0, "max": 100.0, "step": 0.1},
     ] = 99.8,
+    tiles: Annotated[int, {"widget_type": "SpinBox", "min": 0, "max": 64}] = 0,
 ) -> LabelsOf[np.ndarray]:
     """Detect objects in a fluorescence image with pretrained StarDist.
 
@@ -67,6 +74,9 @@ def stardist2d_fluo(
         pmin: Percentile mapped to 0 when normalizing.
         pmax: Percentile mapped to 1 when normalizing. If the two land on
             the same value -- a mostly empty image -- min and max are used.
+        tiles: Tiles per side to predict in, which StarDist stitches back
+            together; this bounds GPU memory. 0 picks enough to keep each
+            tile near 1024 px.
 
     Returns:
         A label image, one integer per detected object.
@@ -74,7 +84,8 @@ def stardist2d_fluo(
     Note: the model weights are downloaded on first use.
     """
     return _predict(
-        to_gray(image), _FLUO, prob_thresh, nms_thresh, normalize, pmin, pmax
+        to_gray(image), _FLUO, prob_thresh, nms_thresh, normalize, pmin, pmax,
+        tiles,
     )
 
 
@@ -98,6 +109,7 @@ def stardist2d_he(
         float,
         {"widget_type": "FloatSpinBox", "min": 0.0, "max": 100.0, "step": 0.1},
     ] = 99.8,
+    tiles: Annotated[int, {"widget_type": "SpinBox", "min": 0, "max": 64}] = 0,
 ) -> LabelsOf[np.ndarray]:
     """Detect objects in an H&E-stained image with pretrained StarDist.
 
@@ -110,13 +122,18 @@ def stardist2d_he(
         pmin: Percentile mapped to 0 when normalizing.
         pmax: Percentile mapped to 1 when normalizing. If the two land on
             the same value -- a mostly empty image -- min and max are used.
+        tiles: Tiles per side to predict in, which StarDist stitches back
+            together; this bounds GPU memory. 0 picks enough to keep each
+            tile near 1024 px.
 
     Returns:
         A label image, one integer per detected object.
 
     Note: the model weights are downloaded on first use.
     """
-    return _predict(image, _HE, prob_thresh, nms_thresh, normalize, pmin, pmax)
+    return _predict(
+        image, _HE, prob_thresh, nms_thresh, normalize, pmin, pmax, tiles
+    )
 
 
 @op(env="stardist-tf")
@@ -140,6 +157,7 @@ def stardist2d_custom(
         float,
         {"widget_type": "FloatSpinBox", "min": 0.0, "max": 100.0, "step": 0.1},
     ] = 99.8,
+    tiles: Annotated[int, {"widget_type": "SpinBox", "min": 0, "max": 64}] = 0,
 ) -> LabelsOf[np.ndarray]:
     """Detect objects with a StarDist 2D model loaded from disk.
 
@@ -160,6 +178,9 @@ def stardist2d_custom(
         pmin: Percentile mapped to 0 when normalizing.
         pmax: Percentile mapped to 1 when normalizing. If the two land on
             the same value -- a mostly empty image -- min and max are used.
+        tiles: Tiles per side to predict in, which StarDist stitches back
+            together; this bounds GPU memory. 0 picks enough to keep each
+            tile near 1024 px.
 
     Returns:
         A label image, one integer per detected object.
@@ -167,6 +188,7 @@ def stardist2d_custom(
     import json
     import os
 
+    take_only_what_is_needed()
     from stardist.models import StarDist2D
 
     if not model_dir:
@@ -186,10 +208,13 @@ def stardist2d_custom(
 
     x = image if n_channel_in > 1 else to_gray(image)
 
-    progress(f"Loading model {name}")
-    net = StarDist2D(None, name=name, basedir=basedir)
+    def load():
+        progress(f"Loading model {name}")
+        return StarDist2D(None, name=name, basedir=basedir)
 
-    return _run(net, x, prob_thresh, nms_thresh, normalize, pmin, pmax)
+    net = keep_loaded(_loaded, (model_dir, modified(model_dir)), load)
+
+    return _run(net, x, prob_thresh, nms_thresh, normalize, pmin, pmax, tiles)
 
 
 def _predict(
@@ -200,13 +225,18 @@ def _predict(
     normalize: bool,
     pmin: float,
     pmax: float,
+    tiles: int = 0,
 ) -> np.ndarray:
     """Run one pretrained StarDist 2D model over an already-shaped array."""
+    take_only_what_is_needed()
     from stardist.models import StarDist2D
 
-    progress(f"Loading pretrained model {model}")
-    net = StarDist2D.from_pretrained(model)
-    return _run(net, x, prob_thresh, nms_thresh, normalize, pmin, pmax)
+    def load():
+        progress(f"Loading pretrained model {model}")
+        return StarDist2D.from_pretrained(model)
+
+    net = keep_loaded(_loaded, (model,), load)
+    return _run(net, x, prob_thresh, nms_thresh, normalize, pmin, pmax, tiles)
 
 
 def _normalize(x: np.ndarray, pmin: float, pmax: float) -> np.ndarray | None:
@@ -246,6 +276,7 @@ def _run(
     normalize: bool,
     pmin: float = 1.0,
     pmax: float = 99.8,
+    tiles: int = 0,
 ) -> np.ndarray:
     """Normalize if asked, then predict instances with an already-loaded net."""
     # Labels are per pixel, so a trailing channel axis is not part of them.
@@ -279,10 +310,14 @@ def _run(
             "turn on this op's normalize, which handles that."
         )
 
-    progress("Predicting instances")
+    # One count per spatial axis; a channel axis is never split.
+    n = tiles or max(1, -(-max(np.shape(x)[:2]) // _TILE))
+    n_tiles = (n, n) + (1,) * (np.ndim(x) - 2)
+    progress(f"Predicting instances in {n} x {n} tiles")
     labels, _ = net.predict_instances(
         x,
         prob_thresh=prob_thresh,
         nms_thresh=nms_thresh,
+        n_tiles=n_tiles,
     )
     return np.asarray(labels).astype(np.uint16)

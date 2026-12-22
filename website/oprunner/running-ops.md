@@ -219,7 +219,7 @@ runner.subscribe_build_progress(building)
 ### Releasing GPU memory
 
 ```python
-runner.release("pytorch")                  # give back what the worker cached
+runner.release("pytorch")                  # drop the models ops keep loaded, give back the cache
 runner.release("stardist-tf", close=True)  # TensorFlow only lets go when its worker stops
 ```
 

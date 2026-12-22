@@ -21,9 +21,11 @@ from pathlib import Path
 from typing import Annotated
 
 import numpy as np
-from opspec.op import op
+from opspec.op import Axes, op
 from opspec.runtime import progress
 from opspec.types import ImageOf, LabelsOf
+
+from .._util import keep_loaded, modified
 
 #: The file, beside a trained best.pt, saying what it was finetuned from.
 META = "skop_microsam.json"
@@ -50,26 +52,25 @@ def checkpoint_model_type(checkpoint: str, fallback: str) -> str:
 
 def _predictor_and_segmenter(model: str, checkpoint: str, tiled: bool):
     checkpoint = checkpoint or None
-    mtime = Path(checkpoint).stat().st_mtime if checkpoint else None
-    key = (model, checkpoint, mtime, tiled)
-    if key not in _loaded:
+
+    def load():
         from .._microsam import sam1
 
         get_predictor_and_segmenter = sam1(
             "automatic_segmentation"
         ).get_predictor_and_segmenter
 
-        _loaded.clear()
         progress(f"Loading micro_sam {checkpoint or model}")
-        _loaded[key] = get_predictor_and_segmenter(
+        return get_predictor_and_segmenter(
             model_type=model, checkpoint=checkpoint, is_tiled=tiled
         )
-    return _loaded[key]
+
+    return keep_loaded(_loaded, (model, checkpoint, modified(checkpoint), tiled), load)
 
 
 @op(env="pytorch")
 def microsam(
-    image: ImageOf[np.ndarray],
+    image: Annotated[ImageOf[np.ndarray], Axes("z?", "y", "x", "c?")],
     model: str = "vit_b_lm",
     checkpoint: str = "",
     tile: bool = False,

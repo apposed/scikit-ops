@@ -113,3 +113,80 @@ def to_rgb(image: np.ndarray) -> np.ndarray:
     if x.ndim == 2:
         x = np.repeat(x[:, :, None], 3, axis=2)
     return np.ascontiguousarray(x)
+
+
+def take_only_what_is_needed() -> None:
+    """Ask TensorFlow for the memory it uses, not for the whole card.
+
+    By default TF claims almost all free VRAM the first time it touches the
+    GPU. That is fine for a process that owns the machine and wrong for one
+    of several -- a napari session holding torch models, a second worker, or
+    just this op called twice. The symptom is a RESOURCE_EXHAUSTED failure
+    while nvidia-smi shows most of the memory held by a process that is not
+    using it.
+
+    Must run before any GPU work; TensorFlow refuses to change this once the
+    device is initialised, which is why the failure is ignored rather than
+    raised.
+    """
+    import tensorflow as tf
+
+    for gpu in tf.config.list_physical_devices("GPU"):
+        try:
+            tf.config.experimental.set_memory_growth(gpu, True)
+        except RuntimeError:  # already initialised; nothing to be done here
+            pass
+
+
+#: Every slot keep_loaded has filled, so release_kept_models can empty them.
+_slots: list[dict] = []
+
+
+def keep_loaded(slot: dict, key: object, load: Callable[[], object]) -> object:
+    """One model per op, kept loaded between calls (design 0019).
+
+    *slot* is the op module's own dict. The model *load* builds is kept and
+    handed back while calls ask for the same *key*, and replaced when one asks
+    for another -- so a run of predicts loads once, and switching models costs
+    what it always did. Put in the key everything the model depends on,
+    including :func:`modified` for one read from disk.
+    :func:`release_kept_models` empties every slot.
+    """
+    if not any(known is slot for known in _slots):
+        _slots.append(slot)
+    if "model" not in slot or slot.get("key") != key:
+        slot.clear()
+        slot["model"] = load()
+        slot["key"] = key
+    return slot["model"]
+
+
+def release_kept_models() -> int:
+    """Drops every model :func:`keep_loaded` is keeping; how many it dropped.
+
+    A runner's release calls this before it empties the GPU caches, since a
+    kept model is still referred to and would otherwise stay. Its memory goes
+    back once nothing else refers to it: torch's when its cache is emptied,
+    TensorFlow's only when the worker stops (design 0019).
+    """
+    dropped = sum(1 for slot in _slots if "model" in slot)
+    for slot in _slots:
+        slot.clear()
+    return dropped
+
+
+def modified(path) -> float | None:
+    """When the model at *path* last changed, for :func:`keep_loaded`'s key.
+
+    A file's modification time; a directory's newest file's. None for a name
+    that is not a path, such as a built-in model. Retraining into the same
+    place changes it, so the kept model is not answered for stale weights.
+    """
+    import os
+
+    if path is None or not os.path.exists(str(path)):
+        return None
+    if os.path.isdir(str(path)):
+        times = [os.path.getmtime(os.path.join(str(path), f)) for f in os.listdir(str(path))]
+        return max(times, default=None)
+    return os.path.getmtime(str(path))

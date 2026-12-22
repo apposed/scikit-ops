@@ -42,7 +42,10 @@ from opspec.op import Axes, op
 from opspec.runtime import progress
 from opspec.types import ImageOf, LabelsOf
 
-from .._util import to_gray
+from .._util import keep_loaded, modified, to_gray
+
+#: The model last asked for, kept loaded for the next call; see keep_loaded.
+_loaded: dict = {}
 
 
 class PretrainedModel(Enum):
@@ -213,14 +216,19 @@ def cellpose3(
         name = model.value
         build = partial(models.Cellpose, model_type=model.value)
 
-    progress(f"Loading Cellpose 3 model {name}")
-    try:
-        net = build(gpu=use_gpu)
-    except (AttributeError, ValueError, TypeError) as exc:
-        # A GPU that torch can see but Cellpose cannot use fails here rather
-        # than at eval. Segmenting slowly beats not segmenting.
-        progress(f"GPU model unavailable ({exc}); falling back to CPU")
-        net = build(gpu=False)
+    def load():
+        progress(f"Loading Cellpose 3 model {name}")
+        try:
+            return build(gpu=use_gpu)
+        except (AttributeError, ValueError, TypeError) as exc:
+            # A GPU that torch can see but Cellpose cannot use fails here rather
+            # than at eval. Segmenting slowly beats not segmenting.
+            progress(f"GPU model unavailable ({exc}); falling back to CPU")
+            return build(gpu=False)
+
+    key = (str(pretrained_model) if pretrained_model is not None else name,
+           use_gpu, modified(pretrained_model))
+    net = keep_loaded(_loaded, key, load)
 
     if diameter <= 0 and pretrained_model is not None:
         # No size model to ask, so the diameter the model was trained at is

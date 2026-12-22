@@ -736,11 +736,17 @@ class Runner:
             _current.reset(ambient)
             unbind_task(reporting)
 
-    #: Run in a worker to hand GPU memory back. Torch frees tensors into its
+    #: Run in a worker to hand GPU memory back. The models skop's ops keep
+    #: loaded go first, or they would stay held. Torch frees tensors into its
     #: own cache, not to the driver; cupy does the same. TensorFlow keeps
     #: what it took either way -- see docs/design/0019.
     _RELEASE = """
 import gc
+try:
+    from skop.ops._util import release_kept_models
+    release_kept_models()
+except Exception:
+    pass
 gc.collect()
 try:
     import torch
@@ -759,8 +765,8 @@ task.outputs['released'] = True
         """Give back GPU memory in live workers.
 
         *env* names one environment, or None for all of them. By default the
-        worker stays up and only returns what it had cached; what an op still
-        references stays held. ``close=True`` shuts the worker down instead,
+        worker stays up: the models ops keep loaded are dropped, and what the
+        worker had cached is returned. ``close=True`` shuts the worker down instead,
         which is the only thing that frees a TensorFlow environment.
         """
         for key, service in list(self._services.items()):

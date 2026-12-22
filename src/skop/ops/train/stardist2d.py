@@ -19,26 +19,7 @@ from opspec.op import op
 from opspec.runtime import progress
 from opspec.types import ImageOf
 
-
-def _take_only_what_is_needed(tf) -> None:
-    """Ask TensorFlow for the memory it uses, not for the whole card.
-
-    By default TF claims almost all free VRAM the first time it touches the
-    GPU. That is fine for a process that owns the machine and wrong for one
-    of several -- a napari session holding torch models, a second worker, or
-    just this op called twice. The symptom is a RESOURCE_EXHAUSTED failure
-    while nvidia-smi shows most of the memory held by a process that is not
-    using it.
-
-    Must run before any GPU work; TensorFlow refuses to change this once the
-    device is initialised, which is why the failure is ignored rather than
-    raised.
-    """
-    for gpu in tf.config.list_physical_devices("GPU"):
-        try:
-            tf.config.experimental.set_memory_growth(gpu, True)
-        except RuntimeError:  # already initialised; nothing to be done here
-            pass
+from .._util import take_only_what_is_needed
 
 
 @op(env="stardist-tf")
@@ -129,7 +110,7 @@ def train_stardist2d(
     from stardist.models import Config2D, StarDist2D
     from tifffile import imread
 
-    _take_only_what_is_needed(tf)
+    take_only_what_is_needed()
 
     history = []
 
@@ -372,7 +353,7 @@ def receptive_field_stardist2d(
     from scipy.ndimage import zoom
     from stardist.models import Config2D, StarDist2D
 
-    _take_only_what_is_needed(tf)
+    take_only_what_is_needed()
 
     # Measuring several architectures in one session otherwise leaves every
     # network resident: TensorFlow keeps the graph, and a worker is reused

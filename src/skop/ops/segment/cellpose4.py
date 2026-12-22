@@ -19,7 +19,10 @@ from opspec.op import Axes, op
 from opspec.runtime import progress
 from opspec.types import ImageOf, LabelsOf
 
-from .._util import channel_axis, to_gray
+from .._util import channel_axis, keep_loaded, modified, to_gray
+
+#: The model last asked for, kept loaded for the next call; see keep_loaded.
+_loaded: dict = {}
 
 
 class PretrainedModel(Enum):
@@ -104,12 +107,15 @@ def cellpose4(
     # environment treats as "no model" -- it has been None and False.
     # Cellpose 4 reads `pretrained_model` as a name or a path.
     if pretrained_model is not None:
-        source = str(pretrained_model)
-        progress(f"Loading Cellpose model {Path(pretrained_model).name}")
+        source, name = str(pretrained_model), Path(pretrained_model).name
     else:
-        source = model.value
-        progress(f"Loading Cellpose model {source}")
-    net = models.CellposeModel(gpu=use_gpu, pretrained_model=source)
+        source = name = model.value
+
+    def load():
+        progress(f"Loading Cellpose model {name}")
+        return models.CellposeModel(gpu=use_gpu, pretrained_model=source)
+
+    net = keep_loaded(_loaded, (source, use_gpu, modified(pretrained_model)), load)
 
     progress("Running Cellpose")
     result = net.eval(
