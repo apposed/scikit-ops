@@ -14,6 +14,12 @@ Each one's version in pyproject.toml is compared with the newest on PyPI:
   or by hand: released as it is, without another bump.
 - Older than PyPI's: something is off, and it stops.
 
+scikit-ops also ships the recipes its op environments are built from
+(envs/*/pixi.toml), and each pins the scikit-ops it installs. Its release
+sets them all to the version being released, in the same commit, so the
+environments run the code just released; pins that do not match its version
+are a reason to release, like a change.
+
 Releasing a package builds it, asks, prompts for a PyPI token (each time,
 and again if an upload is refused), uploads it, and tags the commit
 <name>-v<version>. A package released after a sibling released in the same
@@ -86,6 +92,27 @@ def released_at(name, version, uploaded):
     if git("tag", "--list", tag):
         return tag
     return git("rev-list", "-1", f"--before={uploaded}", "HEAD")
+
+
+def env_recipes():
+    """The op environments' recipes that pin scikit-ops."""
+    return [path for path in sorted((ROOT / "envs").glob("*/pixi.toml"))
+            if re.search(r'^scikit-ops = "==', path.read_text(), re.MULTILINE)]
+
+
+def stale_pins(version):
+    """The recipes whose scikit-ops pin is not *version*."""
+    return [path for path in env_recipes()
+            if f'scikit-ops = "=={version}"' not in path.read_text()]
+
+
+def pin_envs(version):
+    """Pins every recipe to scikit-ops *version*; the recipes it changed."""
+    changed = stale_pins(version)
+    for path in changed:
+        path.write_text(re.sub(r'^scikit-ops = "==[^"]+"', f'scikit-ops = "=={version}"',
+                               path.read_text(), count=1, flags=re.MULTILINE))
+    return changed
 
 
 def next_dev(version):
@@ -161,10 +188,14 @@ def main():
         if version in pypi:
             base = released_at(name, version, pypi[version])
             changes = git("log", "--format=%h %s", f"{base}..HEAD", "--", *ships)
-            if not changes:
+            stale = stale_pins(version) if name == "scikit-ops" else []
+            if not changes and not stale:
                 print("  unchanged since it was released: nothing to do")
                 continue
-            print("\n".join("    " + line for line in changes.splitlines()))
+            if changes:
+                print("\n".join("    " + line for line in changes.splitlines()))
+            if stale:
+                print(f"    {len(stale)} environment recipe(s) pin another scikit-ops")
             bumped = next_dev(version)
             if bumped is None:
                 raise SystemExit(f"  changed, but {version} is not a dev release: choose its "
@@ -184,11 +215,17 @@ def main():
         raised = raise_floors(directory, released_now)
         if raised:
             print(f"  needs {', '.join(raised)}")
-        if reason or raised:
-            git("add", str(pyproject(directory)))
+        pinned = pin_envs(version) if name == "scikit-ops" else []
+        if pinned:
+            print(f"  environments pinned to scikit-ops {version}: {len(pinned)} recipe(s)")
+        if reason or raised or pinned:
+            git("add", str(pyproject(directory)), *[str(path) for path in pinned])
             message = reason or f"Raise {name}'s floors"
             if raised:
                 message += f"\n\nNeeds {', '.join(raised)}, released with it."
+            if pinned:
+                message += (f"\n\nThe op environments install it: their recipes pin "
+                            f"scikit-ops=={version}.")
             git("commit", "-q", "-m", message)
 
         if not build_and_upload(name, version, directory):
