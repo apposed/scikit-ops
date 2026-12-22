@@ -20,10 +20,12 @@ version = "0.1.0"
 # Cellpose 4 replaced the v3 model zoo and moved the API with it, so the two
 # cannot share an environment at any version pin.
 
-# 12.9: micro_sam 2 needs sam-2, whose GPU builds all want CUDA 12.8 (Windows)
-# or 12.9 (Linux) or newer. So this needs an NVIDIA driver from mid-2025 on.
+# 12.0: micro_sam 2 needs sam-2, whose GPU builds want CUDA 12.8 (Windows) or
+# 12.9 (Linux), but those run on any 12.x driver -- tested on driver 535, which
+# reports CUDA 12.2, with Cellpose 4 and micro_sam 2. Asking for 12.9 here would
+# refuse to build on every driver older than mid-2025.
 [system-requirements]
-cuda = "12.9"
+cuda = "12.0"
 
 [dependencies]
 python = "3.11.*"
