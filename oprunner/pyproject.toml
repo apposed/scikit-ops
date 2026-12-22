@@ -19,7 +19,8 @@ classifiers = [
 
 requires-python = ">=3.10"
 dependencies = [
-    "appose>=0.12",
+    # One minor version: host and workers must match, 0.13 refuses 0.12.
+    "appose>=0.13,<0.14",
     "numpy",
     "psutil",
     "opspec>=0.1.0.dev1",

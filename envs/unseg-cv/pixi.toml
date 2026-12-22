@@ -17,7 +17,7 @@ scikit-image = "==0.20.0"
 scikit-learn = "==1.2.2"
 # NB: unseg-fiji pinned appose 0.7.2, but skop's worker adapter needs the
 # service init script support added later.
-appose = ">=0.11"
+appose = ">=0.13,<0.14"  # the minor version oprunner requires
 
 [pypi-dependencies]
 # NB: the one environment with no pinned scikit-ops. Every other one installs
