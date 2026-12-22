@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "oprunner"
-version = "0.1.0.dev4"
+version = "0.1.0.dev5"
 description = "Run image-processing ops in their own environments, with Appose."
 license = "BSD-2-Clause"
 authors = [{name = "scikit-ops developers"}]
@@ -22,7 +22,7 @@ dependencies = [
     "appose>=0.12",
     "numpy",
     "psutil",
-    "opspec>=0.1.0.dev0",
+    "opspec>=0.1.0.dev1",
 ]
 
 [dependency-groups]
