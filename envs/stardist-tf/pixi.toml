@@ -31,7 +31,7 @@ setuptools = "<81"
 # Note: pinned deliberately -- this is part of the environment's identity,
 # so bumping it rebuilds every environment. It comes from PyPI, so building
 # needs no checkout; a checkout still shadows it (see oprunner.host.INIT).
-scikit-ops = "==0.1.0.dev2"
+scikit-ops = "==0.1.0.dev12"
 stardist = "==0.9.1"
 csbdeep = "*"
 

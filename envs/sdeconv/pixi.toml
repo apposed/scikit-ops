@@ -63,7 +63,7 @@ torchvision = "*"
 # Note: pinned deliberately -- this is part of the environment's identity,
 # so bumping it rebuilds every environment. It comes from PyPI, so building
 # needs no checkout; a checkout still shadows it (see oprunner.host.INIT).
-scikit-ops = "==0.1.0.dev2"
+scikit-ops = "==0.1.0.dev12"
 sdeconv = ">=1,<2"
 
 # Torch, stated exactly as envs/pytorch states it: CUDA builds where there are
