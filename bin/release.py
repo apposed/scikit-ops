@@ -20,6 +20,9 @@ sets them all to the version being released, in the same commit, so the
 environments run the code just released; pins that do not match its version
 are a reason to release, like a change.
 
+Each release commit also carries uv.lock, refreshed with `uv lock`, since it
+records the repo's own packages at their versions.
+
 Releasing a package builds it, asks, prompts for a PyPI token (each time,
 and again if an upload is refused), uploads it, and tags the commit
 <name>-v<version>. A package released after a sibling released in the same
@@ -113,6 +116,13 @@ def pin_envs(version):
         path.write_text(re.sub(r'^scikit-ops = "==[^"]+"', f'scikit-ops = "=={version}"',
                                path.read_text(), count=1, flags=re.MULTILINE))
     return changed
+
+
+def refresh_lock():
+    """Runs `uv lock`; whether uv.lock now differs from what is committed."""
+    subprocess.run(["uv", "lock"], cwd=ROOT, check=True, capture_output=True)
+    return subprocess.run(["git", "diff", "--quiet", "HEAD", "--", "uv.lock"],
+                          cwd=ROOT).returncode != 0
 
 
 def next_dev(version):
@@ -218,9 +228,13 @@ def main():
         pinned = pin_envs(version) if name == "scikit-ops" else []
         if pinned:
             print(f"  environments pinned to scikit-ops {version}: {len(pinned)} recipe(s)")
-        if reason or raised or pinned:
-            git("add", str(pyproject(directory)), *[str(path) for path in pinned])
-            message = reason or f"Raise {name}'s floors"
+        locked = refresh_lock()
+        if reason or raised or pinned or locked:
+            git("add", str(pyproject(directory)), *[str(path) for path in pinned],
+                *(["uv.lock"] if locked else []))
+            message = (reason or (f"Raise {name}'s floors" if raised else None)
+                       or (f"Pin the op environments to scikit-ops {version}" if pinned else None)
+                       or "Refresh uv.lock")
             if raised:
                 message += f"\n\nNeeds {', '.join(raised)}, released with it."
             if pinned:
