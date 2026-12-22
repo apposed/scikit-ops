@@ -484,6 +484,9 @@ class Runner:
 
         built = self._build(env, variant)
         service = built.python().init(self._init_script(env))
+        # ASCII out: on Windows appose reads worker output as cp1252 and
+        # stops reading at an undecodable byte (tqdm bars), then the pipe fills.
+        service.env(PYTHONIOENCODING="ascii:backslashreplace")
         if self.debug:
             service.debug(lambda line: print(f"[{spec.env}] {line}"))
         service.start()
