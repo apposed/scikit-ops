@@ -2606,7 +2606,7 @@ dev = [{ name = "pytest" }]
 
 [[package]]
 name = "oprunner"
-version = "0.1.0.dev5"
+version = "0.1.0.dev6"
 source = { editable = "oprunner" }
 dependencies = [
     { name = "appose" },
