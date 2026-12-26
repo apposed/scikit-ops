@@ -19,7 +19,7 @@ from opspec.op import Axes, Overlap, PeakMemory, op
 from opspec.runtime import cancel_requested, progress
 
 from ._edges import pad_and_mask
-from .richardson_lucy import DELTA
+from .richardson_lucy import DELTA, biggs_alpha
 
 #: Non-circulant: half the PSF, per axis, how far it reaches at most; safe,
 #: if often more than the light needs. Circulant: 10 px, as clij2-fft and
@@ -40,8 +40,10 @@ _PAD = Overlap(param="psf", of="shape", scale=0.5, only_if="noncirc")
     # On the GPU, in float32, counted on the padded size. About 13 float32
     # buffers are live at once by the code -- image, PSF, weights, estimate,
     # two complex OTFs, and an iteration's complex FFTs -- plus cuFFT's
-    # workspace. Not yet measured.
-    peak_memory=PeakMemory(16, "float32", device="gpu"),
+    # workspace, and 3 for acceleration (the previous estimate and the last
+    # two steps; fixed per op, so plain runs are planned with it too). Not
+    # yet measured.
+    peak_memory=PeakMemory(19, "float32", device="gpu"),
     pad=_PAD,
     merge="blend",
 )
@@ -51,6 +53,7 @@ def richardson_lucy_cupy(
     num_iters: Annotated[int, {"min": 1, "max": 1000}] = 10,
     noncirc: bool = False,
     mask: np.ndarray | None = None,
+    accelerate: bool = False,
 ) -> np.ndarray:
     """Deconvolve an image by the Richardson-Lucy algorithm, on the GPU.
 
@@ -63,6 +66,9 @@ def richardson_lucy_cupy(
         mask: Optional array the shape of the image, zero at pixels that
             should not be considered -- saturated ones, say. They are held out
             of the deconvolution and their original values restored at the end.
+        accelerate: Whether to use Biggs-Andrews acceleration, which reaches
+            about the same result in far fewer iterations -- and so also the
+            stage where noise is amplified: lower num_iters when it is on.
 
     Returns:
         The deconvolved image, as float32, back in host memory.
@@ -88,19 +94,32 @@ def richardson_lucy_cupy(
     htones[htones < DELTA] = 1.0
 
     estimate = cp.full_like(image, float(image.mean()))
+    previous = estimate
+    step, step_before = None, None
 
     for i in range(num_iters):
         if cancel_requested():
             break
         progress(f"Iteration {i + 1} of {num_iters}", i, num_iters)
 
-        reblurred = cp.real(cp.fft.ifftn(cp.fft.fftn(estimate) * otf))
+        # Biggs-Andrews, as in richardson_lucy.
+        start = estimate
+        if accelerate:
+            start = estimate + biggs_alpha(step, step_before, cp) * (
+                estimate - previous
+            )
+            start[start < DELTA] = DELTA
+
+        reblurred = cp.real(cp.fft.ifftn(cp.fft.fftn(start) * otf))
         reblurred[reblurred < DELTA] = DELTA
         ratio = image / reblurred
         correction = cp.real(cp.fft.ifftn(cp.fft.fftn(ratio) * otf_conj))
         correction[correction < 0] = DELTA
-        estimate = estimate * correction / htones
+        previous = estimate
+        estimate = start * correction / htones
         estimate[estimate < 0] = DELTA
+        if accelerate:
+            step, step_before = estimate - start, step
 
         # Wait for the iteration actually to finish. Every cupy call above
         # queues work and returns at once, so without this the loop issues all

@@ -168,13 +168,18 @@ def test_deconvolution_backends_differ_only_in_environment():
     # so that choosing a backend is choosing on speed alone.
     cpu = BY_NAME["skop.ops.deconvolve.richardson_lucy:richardson_lucy"]
     gpu = BY_NAME["skop.ops.deconvolve.richardson_lucy_cupy:richardson_lucy_cupy"]
+    ocl = BY_NAME[
+        "skop.ops.deconvolve.richardson_lucy_clij2fft:richardson_lucy_clij2fft"
+    ]
 
     assert cpu.env == "skimage"
     assert gpu.env == "cupy"
-    assert [(p.name, p.type, p.default) for p in cpu.params] == [
-        (p.name, p.type, p.default) for p in gpu.params
-    ]
-    assert cpu.return_type is gpu.return_type
+    assert ocl.env == "clij2fft"
+    for other in (gpu, ocl):
+        assert [(p.name, p.type, p.default) for p in cpu.params] == [
+            (p.name, p.type, p.default) for p in other.params
+        ]
+        assert cpu.return_type is other.return_type
 
 
 def test_box_detectors_are_substitutable():

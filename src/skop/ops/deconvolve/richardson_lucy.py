@@ -22,6 +22,21 @@ from ._edges import pad_and_mask
 DELTA = 1e-6
 
 
+def biggs_alpha(step, step_before, xp) -> float:
+    """How far Biggs-Andrews acceleration extrapolates: the agreement of the last
+    two steps, sum(g1 * g2) / sum(g2 * g2), clipped to [0, 1]; 0 until there are two.
+
+    Biggs and Andrews (1997), Acceleration of iterative image restoration
+    algorithms, Applied Optics 36(8), 1766-1775. ``xp`` is numpy or cupy.
+    """
+    if step is None or step_before is None:
+        return 0.0
+    denominator = float(xp.sum(step_before * step_before))
+    if denominator <= 0:
+        return 0.0
+    return min(max(float(xp.sum(step * step_before)) / denominator, 0.0), 1.0)
+
+
 #: Non-circulant: half the PSF, per axis, how far it reaches at most; safe,
 #: if often more than the light needs. Circulant: 10 px, as clij2-fft and
 #: tnia-python use. A Tiler can set either.
@@ -34,11 +49,13 @@ _PAD = Overlap(param="psf", of="shape", scale=0.5, only_if="noncirc")
     env="skimage",
     # As richardson_lucy_cupy: the mask tiled the same as the image, z never
     # cut. In RAM and in float64, numpy's FFT precision; 10x is a guess, not
-    # yet measured, counted on the padded size.
+    # yet measured, counted on the padded size, plus 3 for acceleration (the
+    # previous estimate and the last two steps) -- fixed per op, so plain runs
+    # are planned with it too.
     tile=("image", "mask"),
     split=("y", "x"),
     overlap=_OVERLAP,
-    peak_memory=PeakMemory(10, "float64"),
+    peak_memory=PeakMemory(13, "float64"),
     pad=_PAD,
     merge="blend",
 )
@@ -48,6 +65,7 @@ def richardson_lucy(
     num_iters: Annotated[int, {"min": 1, "max": 1000}] = 10,
     noncirc: bool = False,
     mask: np.ndarray | None = None,
+    accelerate: bool = False,
 ) -> np.ndarray:
     """Deconvolve an image by the Richardson-Lucy algorithm.
 
@@ -60,6 +78,9 @@ def richardson_lucy(
         mask: Optional array the shape of the image, zero at pixels that
             should not be considered -- saturated ones, say. They are held out
             of the deconvolution and their original values restored at the end.
+        accelerate: Whether to use Biggs-Andrews acceleration, which reaches
+            about the same result in far fewer iterations -- and so also the
+            stage where noise is amplified: lower num_iters when it is on.
 
     Returns:
         The deconvolved image, as float64.
@@ -83,19 +104,33 @@ def richardson_lucy(
     # Both backends now start from a flat sheet at the image's mean, which is
     # what the cupy version did and what the non-circulant case always needed.
     estimate = np.full_like(image, image.mean())
+    previous = estimate
+    step, step_before = None, None
 
     for i in range(num_iters):
         if cancel_requested():
             break
         progress(f"Iteration {i + 1} of {num_iters}", i, num_iters)
 
-        reblurred = np.real(ifftn(fftn(estimate) * otf))
+        # Biggs-Andrews: start the update from a step along the last one,
+        # sized by how the last two steps agree (none in the first two).
+        start = estimate
+        if accelerate:
+            start = estimate + biggs_alpha(step, step_before, np) * (
+                estimate - previous
+            )
+            start[start < DELTA] = DELTA
+
+        reblurred = np.real(ifftn(fftn(start) * otf))
         reblurred[reblurred < DELTA] = DELTA
         ratio = image / reblurred
         correction = np.real(ifftn(fftn(ratio) * otf_conj))
         correction[correction < 0] = DELTA
-        estimate = estimate * correction / htones
+        previous = estimate
+        estimate = start * correction / htones
         estimate[estimate < 0] = DELTA
+        if accelerate:
+            step, step_before = estimate - start, step
 
     progress("Deconvolution complete", num_iters, num_iters)
     return padded.crop_and_restore(estimate)

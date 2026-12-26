@@ -442,6 +442,83 @@ def test_both_backends_agree(runner):
     assert rmse(gpu, cpu) < 0.01 * cpu.max()
 
 
+def gaussian_2d(size: int = 64, sigma: float = 2.0) -> np.ndarray:
+    """A centred 2D Gaussian PSF, made here so a test needs only its own env."""
+    coords = np.linspace(-size // 2, size // 2, size)
+    profile = np.exp(-(coords**2) / (2.0 * sigma**2))
+    psf = profile[:, np.newaxis] * profile[np.newaxis, :]
+    return psf / psf.sum()
+
+
+@pytest.mark.env("skimage")
+def test_richardson_lucy_accelerated_gets_there_in_half_the_iterations(runner):
+    from skop.ops.deconvolve import richardson_lucy
+
+    truth = points_2d()
+    psf = gaussian_2d()
+    blurred = blur(truth, psf)
+
+    plain = runner.run(richardson_lucy, image=blurred, psf=psf, num_iters=40)
+    fast = runner.run(
+        richardson_lucy, image=blurred, psf=psf, num_iters=20, accelerate=True
+    )
+
+    # Noise-free, so plain RL keeps improving: half the iterations, accelerated,
+    # must get at least as close to the truth.
+    assert rmse(fast, truth) <= rmse(plain, truth)
+
+
+@pytest.mark.gpu
+@pytest.mark.env("cupy")
+def test_richardson_lucy_cupy_accelerated_gets_there_in_half_the_iterations(runner):
+    from skop.ops.deconvolve import richardson_lucy_cupy
+
+    truth = points_2d()
+    psf = gaussian_2d()
+    blurred = blur(truth, psf)
+
+    plain = runner.run(richardson_lucy_cupy, image=blurred, psf=psf, num_iters=40)
+    fast = runner.run(
+        richardson_lucy_cupy, image=blurred, psf=psf, num_iters=20, accelerate=True
+    )
+
+    assert rmse(fast, truth) <= rmse(plain, truth)
+
+
+# NB: marked gpu, which asks nvidia-smi; clij2-fft runs on any OpenCL GPU, but
+# the marker is what this suite has to skip machines without one.
+@pytest.mark.gpu
+@pytest.mark.env("clij2fft")
+@pytest.mark.env("skimage")
+def test_richardson_lucy_clij2fft_agrees_with_numpy(runner):
+    from skop.ops.deconvolve import richardson_lucy, richardson_lucy_clij2fft
+
+    truth = np.zeros((16, 64, 64))
+    truth[8, 16:48:8, 16:48:8] = 100.0
+    g = np.meshgrid(*[np.arange(n) - n // 2 for n in (9, 15, 15)], indexing="ij")
+    psf = np.exp(-(g[0] ** 2 / (2 * 2.0**2) + (g[1] ** 2 + g[2] ** 2) / (2 * 1.5**2)))
+    psf /= psf.sum()
+    # centred where ifftshift expects it, at size // 2, to blur without a shift
+    before = [t // 2 - p // 2 for t, p in zip(truth.shape, psf.shape)]
+    full = np.pad(
+        psf, [(b, t - p - b) for b, t, p in zip(before, truth.shape, psf.shape)]
+    )
+    blurred = blur(truth, full)
+
+    cpu = runner.run(
+        richardson_lucy, image=blurred, psf=psf, num_iters=30, noncirc=True
+    )
+    ocl = runner.run(
+        richardson_lucy_clij2fft, image=blurred, psf=psf, num_iters=30, noncirc=True
+    )
+
+    assert ocl.shape == truth.shape
+    assert rmse(ocl, truth) < rmse(blurred, truth)
+    # Roughly: the same iteration, but clij2-fft pads its edges differently
+    # and runs in float32.
+    assert rmse(ocl, cpu) < 0.05 * cpu.max()
+
+
 @pytest.mark.env("unseg-cv")
 def test_unseg(runner):
     from skop.ops.segment import unseg

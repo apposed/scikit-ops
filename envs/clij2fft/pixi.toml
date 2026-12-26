@@ -1,0 +1,37 @@
+[workspace]
+name = "skop-clij2fft"
+description = "GPU deconvolution on any OpenCL device (NVIDIA, AMD, Intel, Apple), with clij2-fft."
+channels = ["conda-forge"]
+# No CUDA needed: only a GPU driver with OpenCL, which every platform has.
+platforms = ["osx-arm64", "osx-64", "linux-64", "win-64"]
+version = "0.1.0"
+
+[dependencies]
+python = "3.11.*"
+numpy = "*"
+pyopencl = "*"
+dask = "*"
+dask-image = "*"
+
+[target.linux-64.activation.env]
+# conda's OpenCL loader looks for drivers only inside the environment, so
+# point it at the ones the system installed. (ocl-icd-system would do this
+# with a post-link script, which pixi does not run.)
+OCL_ICD_VENDORS = "/etc/OpenCL/vendors"
+
+# NB: appose is not listed as a conda dependency here, unlike in
+# envs/unseg-cv, and this is temporary. A conda appose does satisfy the
+# pinned scikit-ops' PyPI dependency on it -- but only once the pin is new
+# enough to have dropped scikit-ops' [tool.uv.sources] git source for
+# appose, which uv honors transitively and which makes the solve
+# unsatisfiable. So this goes back to `appose = ">=0.12"` above as soon as
+# the rev below is bumped past that change and conda-forge carries 0.12.
+
+[pypi-dependencies]
+# Note: pinned deliberately -- this is part of the environment's identity,
+# so bumping it rebuilds every environment. It comes from PyPI, so building
+# needs no checkout; a checkout still shadows it (see oprunner.host.INIT).
+scikit-ops = "==0.1.0.dev13"
+# 0.31 has no Biggs-Andrews acceleration (accelerate=True raises); move to the
+# release that has it once it ships.
+clij2-fft = "==0.31"

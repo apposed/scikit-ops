@@ -27,6 +27,7 @@ from opspec.op import Choices, ParamsFor, op
 from opspec.runtime import progress, run
 from opspec.types import ImageOf
 from skop.ops.deconvolve.richardson_lucy import richardson_lucy
+from skop.ops.deconvolve.richardson_lucy_clij2fft import richardson_lucy_clij2fft
 from skop.ops.deconvolve.richardson_lucy_cupy import richardson_lucy_cupy
 from skop.ops.kernels.gibson_lanni import gibson_lanni
 from skop.ops.kernels.psf import gaussian_psf
@@ -63,7 +64,11 @@ def deconvolve_with_psf(
     psf_args: Annotated[dict | None, ParamsFor("psf_op")] = None,
     decon_op: Annotated[
         Callable,
-        Choices(cpu=richardson_lucy, gpu=richardson_lucy_cupy),
+        Choices(
+            cpu=richardson_lucy,
+            gpu=richardson_lucy_cupy,
+            opencl=richardson_lucy_clij2fft,
+        ),
     ] = richardson_lucy,
     decon_args: Annotated[
         dict | None, ParamsFor("decon_op", binds=("image", "psf"))
@@ -77,8 +82,9 @@ def deconvolve_with_psf(
             approximation that is fast and always behaves; ``gibson_lanni``
             models the optics, and wants real numbers for them.
         psf_args: Settings for the chosen kernel op.
-        decon_op: Which deconvolver to use. ``gpu`` needs CUDA and cupy, and
-            picking it triggers an environment build the first time.
+        decon_op: Which deconvolver to use. ``gpu`` needs CUDA and cupy;
+            ``opencl`` (clij2-fft) any GPU with an OpenCL driver. Picking either
+            triggers an environment build the first time.
         decon_args: Settings for the chosen deconvolver, minus the image and
             the PSF, which this workflow supplies. ``noncirc`` is on unless
             they turn it off.
