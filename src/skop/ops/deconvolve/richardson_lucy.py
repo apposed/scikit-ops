@@ -48,14 +48,14 @@ _PAD = Overlap(param="psf", of="shape", scale=0.5, only_if="noncirc")
 @op(
     env="skimage",
     # As richardson_lucy_cupy: the mask tiled the same as the image, z never
-    # cut. In RAM and in float64, numpy's FFT precision; 10x is a guess, not
-    # yet measured, counted on the padded size, plus 3 for acceleration (the
-    # previous estimate and the last two steps) -- fixed per op, so plain runs
-    # are planned with it too.
+    # cut. In RAM and in float64, numpy's FFT precision, counted on the padded
+    # size. Measured with tracemalloc (2026-12-27, real FFTs): 13.1-14.1 plain,
+    # 16.1-17.1 accelerated (the previous estimate and the last two steps).
+    # Fixed per op for now, so plain runs are planned at the accelerated 18.
     tile=("image", "mask"),
     split=("y", "x"),
     overlap=_OVERLAP,
-    peak_memory=PeakMemory(13, "float64"),
+    peak_memory=PeakMemory(18, "float64"),
     pad=_PAD,
     merge="blend",
 )
@@ -89,15 +89,24 @@ def richardson_lucy(
         numpy's FFT promotes float32 to float64, so passing 32-bit input to
         save memory does not work here; the result is float64 regardless.
     """
-    fftn, ifftn, ifftshift = np.fft.fftn, np.fft.ifftn, np.fft.ifftshift
-
     padded = pad_and_mask(image, psf, noncirc, mask)
     image, psf, htones = padded.image, padded.psf, padded.htones
 
-    otf = fftn(ifftshift(psf))
-    otf_conj = np.conjugate(otf)
+    # Real FFTs: a real image's spectrum is symmetric, so rfftn keeps half of
+    # it -- about half the memory of fftn, and faster.
+    axes = tuple(range(image.ndim))
 
-    htones = np.real(ifftn(fftn(htones) * otf_conj))
+    def fft(x):
+        return np.fft.rfftn(x, axes=axes)
+
+    def ifft(spectrum):
+        return np.fft.irfftn(spectrum, s=image.shape, axes=axes)
+
+    otf = fft(np.fft.ifftshift(psf))
+    otf_conj = np.conjugate(otf)
+    del psf  # only the OTF is needed from here on
+
+    htones = ifft(fft(htones) * otf_conj)
     htones[htones < DELTA] = 1.0
 
     # NB: the numpy original seeded the circulant case with the image itself.
@@ -121,10 +130,15 @@ def richardson_lucy(
             )
             start[start < DELTA] = DELTA
 
-        reblurred = np.real(ifftn(fftn(start) * otf))
+        # the spectra are multiplied in place, so one is live at a time
+        spectrum = fft(start)
+        spectrum *= otf
+        reblurred = ifft(spectrum)
         reblurred[reblurred < DELTA] = DELTA
-        ratio = image / reblurred
-        correction = np.real(ifftn(fftn(ratio) * otf_conj))
+        spectrum = fft(image / reblurred)
+        spectrum *= otf_conj
+        correction = ifft(spectrum)
+        del spectrum
         correction[correction < 0] = DELTA
         previous = estimate
         estimate = start * correction / htones

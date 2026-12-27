@@ -37,13 +37,12 @@ _PAD = Overlap(param="psf", of="shape", scale=0.5, only_if="noncirc")
     tile=("image", "mask"),
     split=("y", "x"),
     overlap=_OVERLAP,
-    # On the GPU, in float32, counted on the padded size. About 13 float32
-    # buffers are live at once by the code -- image, PSF, weights, estimate,
-    # two complex OTFs, and an iteration's complex FFTs -- plus cuFFT's
-    # workspace, and 3 for acceleration (the previous estimate and the last
-    # two steps; fixed per op, so plain runs are planned with it too). Not
-    # yet measured.
-    peak_memory=PeakMemory(19, "float32", device="gpu"),
+    # On the GPU, in float32, counted on the padded size. Measured as cupy's
+    # memory pool high-water mark, cuFFT work areas included (2026-12-27, real
+    # FFTs): 13.1-13.9 plain, 16.1 accelerated (the previous estimate and the
+    # last two steps). Fixed per op for now, so plain runs are planned at the
+    # accelerated 18. (Complex FFTs measured 18-22, and half the speed.)
+    peak_memory=PeakMemory(18, "float32", device="gpu"),
     pad=_PAD,
     merge="blend",
 )
@@ -87,10 +86,19 @@ def richardson_lucy_cupy(
     psf = cp.asarray(padded.psf)
     htones = cp.asarray(padded.htones)
 
-    otf = cp.fft.fftn(cp.fft.ifftshift(psf))
-    otf_conj = cp.conjugate(otf)
+    # Real FFTs, as in richardson_lucy: half the spectrum memory of fftn, and
+    # measured about twice as fast here.
+    def fft(x):
+        return cp.fft.rfftn(x)
 
-    htones = cp.real(cp.fft.ifftn(cp.fft.fftn(htones) * otf_conj))
+    def ifft(spectrum):
+        return cp.fft.irfftn(spectrum, s=image.shape)
+
+    otf = fft(cp.fft.ifftshift(psf))
+    otf_conj = cp.conjugate(otf)
+    del psf  # only the OTF is needed from here on
+
+    htones = ifft(fft(htones) * otf_conj)
     htones[htones < DELTA] = 1.0
 
     estimate = cp.full_like(image, float(image.mean()))
@@ -110,10 +118,15 @@ def richardson_lucy_cupy(
             )
             start[start < DELTA] = DELTA
 
-        reblurred = cp.real(cp.fft.ifftn(cp.fft.fftn(start) * otf))
+        # the spectra are multiplied in place, so one is live at a time
+        spectrum = fft(start)
+        spectrum *= otf
+        reblurred = ifft(spectrum)
         reblurred[reblurred < DELTA] = DELTA
-        ratio = image / reblurred
-        correction = cp.real(cp.fft.ifftn(cp.fft.fftn(ratio) * otf_conj))
+        spectrum = fft(image / reblurred)
+        spectrum *= otf_conj
+        correction = ifft(spectrum)
+        del spectrum
         correction[correction < 0] = DELTA
         previous = estimate
         estimate = start * correction / htones
