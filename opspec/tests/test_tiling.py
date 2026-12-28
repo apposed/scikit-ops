@@ -256,3 +256,24 @@ def test_an_overlap_can_depend_on_a_flag():
     # Off, the PSF isn't needed at all.
     assert rule.resolve({"noncirc": False}) == 10
     assert _overlap_from_dict(_overlap_dict(rule)) == rule
+
+
+def test_peak_memory_can_depend_on_a_flag():
+    rule = PeakMemory(13, "float64", only_if="accelerate", otherwise=10)
+
+    assert rule.resolve({"accelerate": True}) == PeakMemory(13, "float64")
+    assert rule.resolve({"accelerate": False}) == PeakMemory(10, "float64")
+    assert _peak_memory_from_dict(_peak_memory_dict(rule)) == rule
+    # Without a condition, the wire form is as before.
+    assert "only_if" not in _peak_memory_dict(PeakMemory(13, "float64"))
+    with pytest.raises(ValueError, match="go together"):
+        PeakMemory(13, only_if="accelerate")
+
+
+def test_a_peak_memory_flag_must_be_a_parameter():
+    @op(tile="image", peak_memory=PeakMemory(2, only_if="fast", otherwise=1))
+    def wrong(image: np.ndarray) -> np.ndarray:
+        return image
+
+    with pytest.raises(TypeError, match="fast"):
+        OpSpec.from_op(wrong)

@@ -262,6 +262,19 @@ def test_a_gpu_that_cannot_be_asked_tiles_nothing(monkeypatch):
     assert oprunner.Tiler().plan(on_gpu, VOLUME) is None
 
 
+@op(tile="image", peak_memory=PeakMemory(8, only_if="accelerate", otherwise=1))
+def maybe_accelerated(image: np.ndarray, accelerate: bool = False) -> np.ndarray:
+    return image
+
+
+def test_the_tiler_counts_the_peak_for_the_call():
+    # 4M voxels, plus 4 bytes each for the copies on the way in and out:
+    # one working copy fits in 30M, eight do not.
+    tiler = oprunner.Tiler(memory="30M")
+    assert tiler.plan(maybe_accelerated, VOLUME).calls == 1
+    assert tiler.plan(maybe_accelerated, VOLUME | {"accelerate": True}).calls > 1
+
+
 def test_nvidia_smi_is_read_in_mib():
     from oprunner._tiling import _parse_nvidia_smi
 

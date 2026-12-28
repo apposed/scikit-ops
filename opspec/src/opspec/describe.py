@@ -253,6 +253,9 @@ def _peak_memory_dict(peak: PeakMemory) -> dict:
     data = {"scale": peak.scale, "dtype": peak.dtype, "fixed": peak.fixed}
     if peak.device != "cpu":  # a CPU peak's wire form is as before devices
         data["device"] = peak.device
+    if peak.only_if is not None:
+        data["only_if"] = peak.only_if
+        data["otherwise"] = peak.otherwise
     return data
 
 
@@ -631,6 +634,9 @@ class OpSpec:
             for name in (formula.param, formula.only_if) if formula else ():
                 if name and name not in names:
                     unknown.append(name)
+        peak = config.peak_memory
+        if peak and peak.only_if and peak.only_if not in names:
+            unknown.append(peak.only_if)
         if unknown:
             raise TypeError(
                 f"Op {fn.__qualname__}'s tiling hints name no such parameter: "

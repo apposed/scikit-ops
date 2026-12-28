@@ -195,14 +195,14 @@ class Tiler:
                 f"Op {spec.name}: merging tiles by {spec.merge!r} is not "
                 f"implemented; only {' and '.join(MERGES[1:])} are"
             )
-        peak = spec.peak_memory
-        budget = self.budget(peak.device)
+        budget = self.budget(spec.peak_memory.device)
         if budget is None:
             return None
         # The first tiled input sets the shape; any others are tiled the same.
         image = args[spec.tile[0]]
         values = {p.name: p.default for p in spec.params if not p.required}
         values.update(args)
+        peak = spec.peak_memory.resolve(values)
         if self.overlap is not None:
             overlap = self.overlap
         else:
