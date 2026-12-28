@@ -37,9 +37,10 @@ def biggs_alpha(step, step_before, xp) -> float:
     return min(max(float(xp.sum(step * step_before)) / denominator, 0.0), 1.0)
 
 
-#: Non-circulant: half the PSF, per axis, how far it reaches at most; safe,
-#: if often more than the light needs. Circulant: 10 px, as clij2-fft and
-#: tnia-python use. A Tiler can set either.
+#: Non-circulant: half the PSF's size on each axis, as far as the PSF can
+#: reach. Safe, but often more than needed, since a PSF's edges are mostly
+#: dark. Circulant: 10 px, as clij2-fft and tnia-python use. A Tiler can
+#: change either.
 _OVERLAP = Overlap(param="psf", of="shape", scale=0.5, only_if="noncirc", otherwise=10)
 #: Non-circulant pads by half the PSF on each side; circulant doesn't pad.
 _PAD = Overlap(param="psf", of="shape", scale=0.5, only_if="noncirc")
@@ -51,11 +52,11 @@ _PAD = Overlap(param="psf", of="shape", scale=0.5, only_if="noncirc")
     # cut. In RAM and in float64, numpy's FFT precision, counted on the padded
     # size. Measured with tracemalloc (2026-12-27, real FFTs): 13.1-14.1 plain,
     # 16.1-17.1 accelerated (the previous estimate and the last two steps).
-    # Fixed per op for now, so plain runs are planned at the accelerated 18.
+    # Declared 15 and 18: above the highest measured, as margin.
     tile=("image", "mask"),
     split=("y", "x"),
     overlap=_OVERLAP,
-    peak_memory=PeakMemory(18, "float64"),
+    peak_memory=PeakMemory(18, "float64", only_if="accelerate", otherwise=15),
     pad=_PAD,
     merge="blend",
 )

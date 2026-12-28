@@ -24,9 +24,10 @@ import numpy as np
 from opspec.op import Axes, Overlap, PeakMemory, op
 from opspec.runtime import progress
 
-#: Non-circulant: half the PSF, per axis, how far it reaches at most; safe,
-#: if often more than the light needs. Circulant: 10 px, as clij2-fft and
-#: tnia-python use. A Tiler can set either.
+#: Non-circulant: half the PSF's size on each axis, as far as the PSF can
+#: reach. Safe, but often more than needed, since a PSF's edges are mostly
+#: dark. Circulant: 10 px, as clij2-fft and tnia-python use. A Tiler can
+#: change either.
 _OVERLAP = Overlap(param="psf", of="shape", scale=0.5, only_if="noncirc", otherwise=10)
 #: Non-circulant pads by half the PSF on each side; circulant doesn't pad.
 _PAD = Overlap(param="psf", of="shape", scale=0.5, only_if="noncirc")
@@ -38,11 +39,13 @@ _PAD = Overlap(param="psf", of="shape", scale=0.5, only_if="noncirc")
     tile=("image", "mask"),
     split=("y", "x"),
     overlap=_OVERLAP,
-    # On the GPU, in float32, counted on the padded size. clij2-fft's own
-    # planner counts 12 image-sized buffers, 15 with acceleration; fixed per
-    # op, so 15. Measured on the bars data: about 10 and 13 including the
-    # OpenCL context.
-    peak_memory=PeakMemory(15, "float32", device="gpu"),
+    # On the GPU, in float32, counted on the padded size: clij2-fft's own
+    # planner's 12 image-sized buffers, 15 with acceleration. Measured on the
+    # bars data: about 10 and 13 including the OpenCL context.
+    # Declared 12 and 15, clij2-fft's own planner values: above the measured, as margin.
+    peak_memory=PeakMemory(
+        15, "float32", device="gpu", only_if="accelerate", otherwise=12
+    ),
     pad=_PAD,
     merge="blend",
 )
