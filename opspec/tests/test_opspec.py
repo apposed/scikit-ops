@@ -19,6 +19,7 @@ from sample_ops import (
 from opspec.op import (
     COMPUTER,
     FUNCTION,
+    Category,
     Mut,
     OpSpec,
     Out,
@@ -211,3 +212,37 @@ def test_output_roles_resolve_in_the_result_types_own_module():
     assert [(o.name, o.role) for o in OpSpec.from_op(detect).outputs] == [
         ("boxes", Role.boxes)
     ]
+
+
+# -- category ----------------------------------------------------------------
+
+
+def test_a_category_is_a_category_or_any_string():
+    @op(category=Category.segment)
+    def by_member(image: np.ndarray) -> np.ndarray:
+        return image
+
+    @op(category="Segmentation")
+    def by_string(image: np.ndarray) -> np.ndarray:
+        return image
+
+    @op
+    def without(image: np.ndarray) -> np.ndarray:
+        return image
+
+    assert OpSpec.from_op(by_member).category == "segment" == Category.segment
+    # Not checked: what to do with an unknown one is the caller's call.
+    assert OpSpec.from_op(by_string).category == "Segmentation"
+    assert OpSpec.from_op(without).category is None
+    # Left out, the wire form is as before.
+    assert "category" not in OpSpec.from_op(without).to_dict()
+
+
+def test_a_category_survives_the_wire():
+    @op(category=Category.detect)
+    def find(image: np.ndarray) -> np.ndarray:
+        return image
+
+    data = OpSpec.from_op(find).to_dict()
+    assert data["category"] == "detect"
+    assert OpSpec.from_dict(data).category == Category.detect

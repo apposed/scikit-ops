@@ -485,6 +485,8 @@ class OpSpec:
     split: tuple[str, ...] = ()
     #: An op, "module:function", giving overlap and peak memory for a call.
     sizing: str | None = None
+    #: What kind of work the op does, for grouping in a GUI; any string.
+    category: str | None = None
     #: Per call, from the sizing op: the most tiles worth running, and what
     #: to tell the user when a plan needs more. Not sent.
     max_tiles: int | None = field(default=None, compare=False)
@@ -549,6 +551,7 @@ class OpSpec:
             **({"merge": self.merge} if self.merge else {}),
             **({"split": list(self.split)} if self.split else {}),
             **({"sizing": self.sizing} if self.sizing else {}),
+            **({"category": self.category} if self.category else {}),
         }
 
     @classmethod
@@ -585,6 +588,7 @@ class OpSpec:
             merge=data.get("merge"),
             split=tuple(data.get("split", ())),
             sizing=data.get("sizing"),
+            category=data.get("category"),
             _outputs=tuple(OutputSpec.from_dict(o) for o in data.get("outputs", ())),
         )
 
