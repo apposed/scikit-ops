@@ -24,6 +24,7 @@ Shares the 'pytorch' environment (0002), whose micro_sam 2 carries both.
 from __future__ import annotations
 
 import contextlib
+from enum import Enum
 from typing import Annotated
 
 import numpy as np
@@ -46,6 +47,14 @@ MODELS = (
 
 #: SAM2 itself, no decoder: these run AMG.
 BASE_MODELS = ("hvit_t", "hvit_s", "hvit_b", "hvit_l")
+
+
+class Mode(Enum):
+    """How a decoder model's predictions become objects."""
+
+    sparse = "sparse"
+    dense = "dense"
+
 
 #: One predictor and segmenter, for the settings last asked for.
 _loaded: dict = {}
@@ -102,6 +111,7 @@ def _predictor_and_segmenter(model: str, mode: str, **amg):
 def microsam2(
     image: Annotated[ImageOf[np.ndarray], Axes("z?", "y", "x", "c?")],
     model: str = "hvit_t_cells",
+    mode: Mode = Mode.sparse,
     foreground_threshold: float | None = None,
     density_threshold: float | None = None,
     min_size: int | None = None,
@@ -109,6 +119,7 @@ def microsam2(
     sigma: float | None = None,
     n_iter: int | None = None,
     dt: float | None = None,
+    beta: float | None = None,
     pred_iou_thresh: float = 0.8,
     stability_score_thresh: float = 0.85,
     min_object_size: int = 0,
@@ -128,15 +139,23 @@ def microsam2(
         image: YX, YXC or ZYX.
         model: A finetuned model (``hvit_t_cells`` ...), run with its decoder,
             or a base SAM2 model (``hvit_b`` ...), run as AMG.
-        foreground_threshold: Decoder models. Lower finds more, and
-            fainter, objects.
+        mode: Decoder models. ``sparse``: seeds, then a watershed, for
+            objects with background around them. ``dense``: the watershed
+            cuts objects into pieces, then a multicut joins them, for packed,
+            touching objects. micro_sam made dense for 3D EM.
+        foreground_threshold: Sparse mode. Lower finds more, and fainter,
+            objects.
         density_threshold: Decoder models. Seeds need this much flow
             converging on them; lower splits more.
-        min_size: Decoder models. Smallest object kept, in pixels.
-        foreground_weight: Decoder models. How much the foreground map
+        min_size: Sparse mode. Smallest object kept, in pixels.
+        foreground_weight: Sparse mode. How much the foreground map
             counts against the boundary map when splitting touching objects.
         sigma, n_iter, dt: Decoder models. Smoothing, steps and step size of
-            the flow integration that groups pixels into objects.
+            the flow tracing that finds the seeds; a watershed then grows
+            each seed into an object.
+        beta: Dense mode. How readily the multicut joins pieces; lower
+            joins more. micro_sam's docstring says the opposite, but on a 2D
+            cell image, 0.1 left 323 objects and 0.9 left 1834.
         pred_iou_thresh: Base models. Masks SAM2 scores lower are dropped.
         stability_score_thresh: Base models. Masks that change shape with
             the cut-off are dropped.
@@ -176,14 +195,18 @@ def microsam2(
     else:
         predictor, segmenter = _predictor_and_segmenter(model, "ais")
         knobs = {
-            "foreground_threshold": foreground_threshold,
+            "mode": mode.value,
             "density_threshold": density_threshold,
-            "min_size": min_size,
-            "foreground_weight": foreground_weight,
             "sigma": sigma,
             "n_iter": n_iter,
             "dt": dt,
         }
+        if mode is Mode.dense:
+            knobs["beta"] = beta
+        else:
+            knobs["foreground_threshold"] = foreground_threshold
+            knobs["min_size"] = min_size
+            knobs["foreground_weight"] = foreground_weight
     plane = _plane(image.shape)
     if tiled is None:
         tiled = model not in BASE_MODELS and max(plane) > DEFAULT_TILING_THRESHOLD
