@@ -178,13 +178,41 @@ def cellpose3(
 
     Note: weights are downloaded into Cellpose's own cache on first use.
     """
-    from cellpose import models
+    plane, select = _select(image, cytoplasm_channel, nucleus_channel)
+    net = _net(model, pretrained_model, use_gpu)
 
+    if diameter <= 0 and pretrained_model is not None:
+        # No size model to ask, so the diameter the model was trained at is
+        # the best available answer. Cellpose would otherwise quietly use
+        # CellposeModel's default of 30.
+        diameter = float(getattr(net, "diam_labels", 0.0) or 0.0)
+        progress(f"Using the model's trained diameter, {diameter:.1f} px")
+
+    progress("Running Cellpose 3")
+    # Four returns in v3 -- masks, flows, styles, diams -- where v4 gives
+    # three. Indexed rather than unpacked so the difference cannot bite.
+    result = net.eval(
+        plane,
+        diameter=diameter if diameter > 0 else None,
+        flow_threshold=flow_threshold,
+        cellprob_threshold=cellprob_threshold,
+        niter=niter,
+        min_size=min_size,
+        normalize=normalize,
+        **select,
+    )
+    return np.asarray(result[0]).astype(np.uint16)
+
+
+def _select(
+    image, cytoplasm_channel: CytoplasmChannel, nucleus_channel: NucleusChannel
+):
+    """The data for eval, and the ``channels`` to read from it, if any."""
+    select = {}
     # Naming a colour means Cellpose picks the channels itself, so it has to
     # be given them: collapsing to grey first leaves nothing to pick from,
     # and Cellpose does not complain -- its reshape short-circuits on a
     # single-channel image and never reads `channels` at all.
-    select = {}
     if cytoplasm_channel is not CytoplasmChannel.grayscale:
         select["channels"] = [
             _CHANNEL_NUMBER[cytoplasm_channel.value],
@@ -208,6 +236,13 @@ def cellpose3(
     if plane.dtype == np.int32:
         plane = plane.astype(np.float32)
 
+    return plane, select
+
+
+def _net(model: PretrainedModel, pretrained_model: Path | None, use_gpu: bool):
+    """The model asked for, loaded once and kept; shared by the 2D and 3D ops."""
+    from cellpose import models
+
     if pretrained_model is not None:
         # CellposeModel, since a finetuned checkpoint carries no SizeModel.
         name = Path(pretrained_model).name
@@ -228,20 +263,91 @@ def cellpose3(
 
     key = (str(pretrained_model) if pretrained_model is not None else name,
            use_gpu, modified(pretrained_model))
-    net = keep_loaded(_loaded, key, load)
+    return keep_loaded(_loaded, key, load)
+
+
+
+@op(env="cellpose3")
+def cellpose3_3d(
+    image: Annotated[ImageOf[np.ndarray], Axes("z", "y", "x", "c?")],
+    model: PretrainedModel = PretrainedModel.cyto3,
+    pretrained_model: Path | None = None,
+    cytoplasm_channel: CytoplasmChannel = CytoplasmChannel.grayscale,
+    nucleus_channel: NucleusChannel = NucleusChannel.none,
+    anisotropy: Annotated[
+        float,
+        {"widget_type": "FloatSpinBox", "min": 0.1, "max": 20.0, "step": 0.1},
+    ] = 1.0,
+    stitch_threshold: Annotated[
+        float,
+        {"widget_type": "FloatSlider", "min": 0.0, "max": 1.0, "step": 0.05},
+    ] = 0.0,
+    flow3D_smooth: Annotated[
+        float,
+        {"widget_type": "FloatSpinBox", "min": 0.0, "max": 10.0, "step": 0.5},
+    ] = 0.0,
+    diameter: Annotated[
+        float,
+        {"widget_type": "FloatSpinBox", "min": 0.0, "max": 1000.0, "step": 1.0},
+    ] = 30.0,
+    flow_threshold: Annotated[
+        float,
+        {"widget_type": "FloatSlider", "min": 0.0, "max": 3.0, "step": 0.05},
+    ] = 0.4,
+    cellprob_threshold: Annotated[
+        float,
+        {"widget_type": "FloatSlider", "min": -6.0, "max": 6.0, "step": 0.1},
+    ] = 0.0,
+    niter: int = 200,
+    min_size: int = 15,
+    normalize: bool = True,
+    use_gpu: bool = True,
+) -> LabelsOf[np.ndarray]:
+    """Segment cells in a volume with one of Cellpose 3's models.
+
+    Args:
+        image: ZYX, or ZYXC with the channels named below.
+        model, pretrained_model, cytoplasm_channel, nucleus_channel: As for
+            ``cellpose3``.
+        anisotropy: Z step over XY pixel size, e.g. 2.0 for 0.2 um pixels
+            and 0.4 um steps. Z is resampled by it in 3D mode.
+        stitch_threshold: 0: 3D mode -- the 2D network runs on XY, XZ and
+            YZ planes and the flows are followed in 3D. Above 0: each plane
+            in 2D, then objects overlapping by more than this IoU are joined.
+        flow3D_smooth: 3D mode. Gaussian sigma for the flows; try 1-2 when
+            objects split along Z.
+        diameter: Expected cell diameter in XY pixels. The size model does
+            not run on volumes, so 0 means the model's own (30, nuclei 17).
+        flow_threshold: Stitch mode only; 3D mode does not check flows.
+        cellprob_threshold: Cell probability cutoff; lower finds more cells.
+        niter: Dynamics iterations.
+        min_size: Discard masks smaller than this many voxels; -1 keeps all.
+        normalize: Percentile-normalize the volume as a whole first.
+        use_gpu: Whether to use the GPU when one is available.
+
+    Returns:
+        A label volume, one integer per cell.
+    """
+    volume, select = _select(image, cytoplasm_channel, nucleus_channel)
+    net = _net(model, pretrained_model, use_gpu)
 
     if diameter <= 0 and pretrained_model is not None:
-        # No size model to ask, so the diameter the model was trained at is
-        # the best available answer. Cellpose would otherwise quietly use
-        # CellposeModel's default of 30.
         diameter = float(getattr(net, "diam_labels", 0.0) or 0.0)
         progress(f"Using the model's trained diameter, {diameter:.1f} px")
 
-    progress("Running Cellpose 3")
-    # Four returns in v3 -- masks, flows, styles, diams -- where v4 gives
-    # three. Indexed rather than unpacked so the difference cannot bite.
+    progress(
+        "Running Cellpose 3 in 3D"
+        if stitch_threshold == 0
+        else "Running Cellpose 3, stitching planes"
+    )
     result = net.eval(
-        plane,
+        volume,
+        z_axis=0,
+        channel_axis=-1 if volume.ndim == 4 else None,
+        do_3D=stitch_threshold == 0,
+        stitch_threshold=stitch_threshold,
+        anisotropy=anisotropy,
+        flow3D_smooth=flow3D_smooth,
         diameter=diameter if diameter > 0 else None,
         flow_threshold=flow_threshold,
         cellprob_threshold=cellprob_threshold,
@@ -250,4 +356,4 @@ def cellpose3(
         normalize=normalize,
         **select,
     )
-    return np.asarray(result[0]).astype(np.uint16)
+    return np.asarray(result[0]).astype(np.uint32)

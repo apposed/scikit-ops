@@ -130,3 +130,67 @@ def microsam(
     return labels.astype(np.uint32)
 
 
+
+
+@op(env="pytorch")
+def microsam_3d(
+    image: Annotated[ImageOf[np.ndarray], Axes("z", "y", "x", "c?")],
+    model: str = "vit_b_lm",
+    checkpoint: str = "",
+    tile: bool = False,
+    tile_size: Annotated[
+        int, {"widget_type": "SpinBox", "min": 64, "max": 4096, "step": 32}
+    ] = 384,
+    halo: Annotated[
+        int, {"widget_type": "SpinBox", "min": 0, "max": 512}
+    ] = 64,
+    foreground_threshold: float = 0.5,
+    center_distance_threshold: float = 0.5,
+    boundary_distance_threshold: float = 0.5,
+    gap_closing: Annotated[int, {"widget_type": "SpinBox", "min": 0, "max": 20}] = 0,
+    min_z_extent: Annotated[int, {"widget_type": "SpinBox", "min": 0, "max": 100}] = 0,
+) -> LabelsOf[np.ndarray]:
+    """Find every object in a volume with micro_sam.
+
+    Each plane is segmented in 2D, then objects that overlap between planes
+    are merged into one.
+
+    Args:
+        image: ZYX, or ZYXC with RGB.
+        model, checkpoint, tile, tile_size, halo, foreground_threshold,
+            center_distance_threshold, boundary_distance_threshold: As for
+            ``microsam``; the tiles are per plane.
+        gap_closing: Close gaps in Z up to this many planes; 0 for none.
+        min_z_extent: Drop objects spanning fewer planes; 0 keeps all.
+
+    Returns:
+        A label volume shaped like the image's spatial axes.
+    """
+    if checkpoint:
+        model = checkpoint_model_type(checkpoint, model)
+    predictor, segmenter = _predictor_and_segmenter(model, checkpoint, tile)
+
+    from .._microsam import sam1
+
+    automatic_instance_segmentation = sam1(
+        "automatic_segmentation"
+    ).automatic_instance_segmentation
+
+    progress("Segmenting plane by plane, then merging in Z")
+    labels = automatic_instance_segmentation(
+        predictor=predictor,
+        segmenter=segmenter,
+        input_path=np.asarray(image),
+        ndim=3,
+        tile_shape=(tile_size, tile_size) if tile else None,
+        halo=(halo, halo) if tile else None,
+        verbose=False,
+        foreground_threshold=foreground_threshold,
+        center_distance_threshold=center_distance_threshold,
+        boundary_distance_threshold=boundary_distance_threshold,
+        gap_closing=gap_closing or None,
+        min_z_extent=min_z_extent or None,
+    )
+    labels = np.asarray(labels)
+    progress(f"Found {len(np.unique(labels)) - 1} objects")
+    return labels.astype(np.uint32)
