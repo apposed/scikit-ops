@@ -64,6 +64,29 @@ class Role(Enum):
     vectors = "vectors"
 
 
+class Category(str, Enum):
+    """Blessed names for what kind of work an op does: ``@op(category=...)``.
+
+    The first nine are napari's Layers menu groups; the last three are what
+    ops need that napari doesn't have. Any string works as a category; these
+    make it easy to match one. A str, so ``Category.segment == "segment"``.
+    See design 0006.
+    """
+
+    filter = "filter"
+    transform = "transform"
+    measure = "measure"
+    register = "register"
+    project = "project"
+    segment = "segment"
+    track = "track"
+    classify = "classify"
+    annotate = "annotate"
+    detect = "detect"
+    train = "train"
+    generate = "generate"
+
+
 # The Array protocol (could be replaced with a community protocol if one exists).
 @runtime_checkable
 class Array(Protocol):

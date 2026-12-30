@@ -17,6 +17,7 @@ from .axes import Axes, Slot  # noqa: F401 - for `from opspec.op import Axes`
 from .resources import PeakMemory
 from .tile import Overlap
 from .types import (  # noqa: F401 - for `from opspec.op import Out`
+    Category,
     Direction,
     Dtype,
     Mut,
@@ -129,6 +130,7 @@ class _OpConfig:
     merge: str | None = None
     split: tuple[str, ...] = ()
     sizing: str | None = None
+    category: str | None = None
 
 
 def op(
@@ -144,6 +146,7 @@ def op(
     merge: str | None = None,
     split: tuple[str, ...] | None = None,
     sizing: str | None = None,
+    category: Category | str | None = None,
 ) -> Callable:
     """Declare a function as an op.
 
@@ -184,6 +187,10 @@ def op(
             something only the op's environment can read, such as a model
             file. It returns ``{"halo", "bytes_per_voxel", "fixed",
             "device"}``; the runner calls it before planning tiles.
+        category: What kind of work the op does, so a GUI can group ops: a
+            ``Category`` or any string. opspec doesn't check it; the caller
+            decides what to do with one it doesn't know. Left out, the op
+            has none.
     """
 
     def decorate(f: Callable) -> Callable:
@@ -198,6 +205,7 @@ def op(
             merge=merge,
             split=tuple(split or ()),
             sizing=sizing,
+            category=category.value if isinstance(category, Category) else category,
         )
         return f
 
