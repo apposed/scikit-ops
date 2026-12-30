@@ -93,6 +93,26 @@ And one with all the hints:
 )
 ```
 
+#### Memory that depends on a flag
+
+Some ops need more memory when an option is on. Richardson-Lucy keeps three
+extra arrays when `accelerate=True`, so it needs 18 copies of the input
+instead of 15. `only_if` names the flag, and `otherwise` is the number to use
+when it is off:
+
+```python
+@op(
+    env="cupy",
+    tile="image",
+    peak_memory=PeakMemory(18, "float32", device="gpu", only_if="accelerate", otherwise=15),
+)
+def richardson_lucy_cupy(image, psf, num_iters=10, accelerate=False): ...
+```
+
+The runner checks `accelerate` on each call: 18 copies when it is true, 15
+when it is false. `overlap` and `pad` take `only_if` and `otherwise` the same
+way. For anything more than one on/off flag, give the op a `sizing` function.
+
 ## Annotations
 
 ### Roles
