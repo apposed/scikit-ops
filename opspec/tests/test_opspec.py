@@ -83,15 +83,15 @@ def test_wrapping_an_existing_function():
     assert wrapped(1) == 2
 
 
-def test_main_thread_and_exclusive():
-    @op(env="gui", main_thread=True, exclusive=True)
+def test_same_thread_and_exclusive():
+    @op(env="gui", same_thread=True, exclusive=True)
     def pinned(x: int) -> int:
         return x
 
     spec = OpSpec.from_op(pinned)
-    assert spec.main_thread
+    assert spec.same_thread
     assert spec.exclusive
-    assert not OpSpec.from_op(scale).main_thread
+    assert not OpSpec.from_op(scale).same_thread
 
 
 def test_not_an_op_is_refused():

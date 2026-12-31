@@ -472,8 +472,8 @@ class OpSpec:
     doc: str | None
     #: How the op computes: FUNCTION, COMPUTER or INPLACE.
     form: str = FUNCTION
-    #: Whether the op must run on its worker's main thread.
-    main_thread: bool = False
+    #: Whether every call runs on one thread of its worker, its main thread.
+    same_thread: bool = False
     #: Whether the op needs a worker to itself.
     exclusive: bool = False
     #: The parameters a runner may cut into tiles, and its hints for doing so.
@@ -529,7 +529,7 @@ class OpSpec:
             "module": self.module,
             "function": self.function,
             "env": self.env,
-            "main_thread": self.main_thread,
+            "same_thread": self.same_thread,
             "exclusive": self.exclusive,
             "form": self.form,
             "params": [p.to_dict() for p in self.params],
@@ -570,7 +570,8 @@ class OpSpec:
             ),
             doc=data.get("doc"),
             form=data.get("form", FUNCTION),
-            main_thread=bool(data.get("main_thread", False)),
+            # "main_thread": the old name, still read.
+            same_thread=bool(data.get("same_thread", data.get("main_thread", False))),
             exclusive=bool(data.get("exclusive", False)),
             tile=tuple(data.get("tile", ())),
             overlap=_overlap_from_dict(data["overlap"])
@@ -696,7 +697,7 @@ class OpSpec:
             doc=inspect.getdoc(fn),
             form=form,
             _outputs=outputs,
-            **vars(config),  # env, main_thread, exclusive and the tiling hints
+            **vars(config),  # env, same_thread, exclusive and the tiling hints
         )
         fn.__opspec_spec__ = result
         return result

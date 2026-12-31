@@ -173,14 +173,28 @@ def test_return_type_and_role_survive():
     assert back.return_role is Role.labels
 
 
-def test_main_thread_and_exclusive_survive():
-    @op(env="gui", main_thread=True, exclusive=True)
+def test_same_thread_and_exclusive_survive():
+    @op(env="gui", same_thread=True, exclusive=True)
     def pinned(x: int) -> int:
         return x
 
     back = roundtrip(OpSpec.from_op(pinned))
-    assert back.main_thread
+    assert back.same_thread
     assert back.exclusive
+
+
+def test_main_thread_old_name_still_read():
+    """``main_thread``, same_thread's old name, on an op and in a description."""
+
+    @op(env="gui", main_thread=True)
+    def pinned(x: int) -> int:
+        return x
+
+    spec = OpSpec.from_op(pinned)
+    assert spec.same_thread
+    old = spec.to_dict()
+    old["main_thread"] = old.pop("same_thread")
+    assert OpSpec.from_dict(old).same_thread
 
 
 def test_ui_hints_survive():

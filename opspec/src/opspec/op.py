@@ -120,7 +120,7 @@ class ParamsFor:
 @dataclass(frozen=True)
 class _OpConfig:
     env: str | None
-    main_thread: bool = False
+    same_thread: bool = False
     exclusive: bool = False
     tile: tuple[str, ...] = ()
     overlap: Overlap | None = None
@@ -135,7 +135,7 @@ def op(
     fn: Callable | None = None,
     *,
     env: str | None = None,
-    main_thread: bool = False,
+    same_thread: bool = False,
     exclusive: bool = False,
     tile: str | tuple[str, ...] | None = None,
     overlap: Overlap | int | None = None,
@@ -144,6 +144,7 @@ def op(
     merge: str | None = None,
     split: tuple[str, ...] | None = None,
     sizing: str | None = None,
+    main_thread: bool = False,  # same_thread's old name, accepted for one release
 ) -> Callable:
     """Declare a function as an op.
 
@@ -161,7 +162,10 @@ def op(
         env: The environment the op runs in. Without one, the op runs
             wherever the caller is; a workflow (an op that calls other ops)
             is like this.
-        main_thread: Whether the op must run on its worker's main thread.
+        same_thread: Whether every call runs on one thread of its worker, the
+            worker's main thread: set-up a library keeps per thread is done
+            once, and libraries that need the main thread get it.
+            ``main_thread``, its old name, is still accepted.
         exclusive: Whether the op needs a worker to itself, instead of
             sharing one with other ops in the same environment.
         tile: The parameter or parameters a runner may cut into tiles to
@@ -189,7 +193,7 @@ def op(
     def decorate(f: Callable) -> Callable:
         f.__opspec__ = _OpConfig(
             env=env,
-            main_thread=main_thread,
+            same_thread=same_thread or main_thread,
             exclusive=exclusive,
             tile=(tile,) if isinstance(tile, str) else tuple(tile or ()),
             overlap=Overlap(overlap) if isinstance(overlap, int) else overlap,

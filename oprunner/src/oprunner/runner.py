@@ -691,7 +691,7 @@ class Runner:
                     "plans": [plan.to_dict() for plan in adaptations.values()],
                     "origin": _origin(spec.module),
                 },
-                queue="main" if spec.main_thread else None,
+                queue="main" if spec.same_thread else None,
             )
             if on_progress is not None:
                 task.listen(on_progress)
