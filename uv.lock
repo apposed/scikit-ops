@@ -2630,7 +2630,7 @@ dev = [{ name = "pytest" }]
 
 [[package]]
 name = "opspec"
-version = "0.1.0.dev1"
+version = "0.1.0.dev2"
 source = { editable = "opspec" }
 
 [package.metadata]
