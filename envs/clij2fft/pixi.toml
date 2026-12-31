@@ -31,7 +31,7 @@ OCL_ICD_VENDORS = "/etc/OpenCL/vendors"
 # Note: pinned deliberately -- this is part of the environment's identity,
 # so bumping it rebuilds every environment. It comes from PyPI, so building
 # needs no checkout; a checkout still shadows it (see oprunner.host.INIT).
-scikit-ops = "==0.1.0.dev13"
+scikit-ops = "==0.1.0.dev14"
 # 0.31 has no Biggs-Andrews acceleration (accelerate=True raises); move to the
 # release that has it once it ships.
 clij2-fft = "==0.31"
