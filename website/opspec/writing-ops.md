@@ -72,6 +72,34 @@ Tiling uses the following:
 - `merge`: how the tiles are put back together, `"crop"` (keep each tile's
   core, drop the overlap) or `"blend"` (neighbours mixed)
 
+#### Overlap
+
+Overlap: this is a structure that must be implemented, which describes the padding needed in
+terms of pixels, or as a multiplier (scale) of an input.
+
+| Field | Meaning | Default |
+|---|---|---|
+| `pixels` | padding in pixels | 0 |
+| `param` | the input the padding is a multiplier of, for example `sigma` | none |
+| `scale` | the multiplier | 1 |
+| `of` | `"shape"` if the input is an array; then the padding is scale × its size on each axis | none |
+| `only_if` | an on/off input; scale is only used when it's on | none |
+| `otherwise` | padding in pixels when it's off | 0 |
+
+#### PeakMemory
+
+PeakMemory: this is a structure that must be implemented, which describes the memory the op
+needs, as a multiplier (scale) of the input's size.
+
+| Field | Meaning | Default |
+|---|---|---|
+| `scale` | the multiplier: how many copies of the input the op holds at once | required |
+| `dtype` | the type of those copies, for example `float32` | the input's |
+| `fixed` | memory, in bytes, that doesn't depend on the input, for example a model's weights | 0 |
+| `device` | `"cpu"` (main memory) or `"gpu"` (GPU memory) | `"cpu"` |
+| `only_if` | an on/off input; scale is only used when it's on | none |
+| `otherwise` | the multiplier when it's off | none |
+
 Example op decorators with tiling. A simple one:
 
 ```python

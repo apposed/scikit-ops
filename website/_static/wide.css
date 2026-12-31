@@ -1,0 +1,4 @@
+/* The theme caps the text at 800 px, leaving the rest of a wide screen empty. */
+.wy-nav-content {
+    max-width: 1200px;
+}

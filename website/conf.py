@@ -14,4 +14,6 @@ exclude_patterns = ["_build"]
 templates_path = ["_templates"]  # layout.html: scikit-ops as the menu's parent
 
 html_theme = "sphinx_rtd_theme"
+html_static_path = ["_static"]
+html_css_files = ["wide.css"]  # wider text column
 html_title = "scikit-ops"
